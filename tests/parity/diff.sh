@@ -63,6 +63,7 @@ for op in $list; do
       mv "$t/$side.kept" "$t/$side"
     done
     echo "$op: $(($(wc -l <"$t/skip") / 2)) inputs with a substitute face not compared"
+    sed -n "s/\.out$//p" "$t/skip" | sed "s/^/  not compared: /"
   fi
   : >"$t/bad.$op"
   comm -3 "$t/go" "$t/rs" | tr -d '\t' >>"$t/bad.$op" || true

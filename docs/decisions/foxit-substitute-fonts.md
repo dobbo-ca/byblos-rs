@@ -38,3 +38,11 @@ The faces are bare CFF, which the existing CFF path reads. Two things are added 
   substitute face (docs/parity.md).
 - `cargo deny check licenses` (`deny.toml`, the `licenses` CI job) keeps dependency licences to
   the list above.
+
+## The render check that replaces parity
+
+`substitute_faces_match_the_golden_image` (`src/render_page.rs`) renders a synthetic page with
+one line for each of the fourteen fonts and compares it with
+`src/render/testdata/foxit-golden.png`, byte for byte. The image was reviewed by eye when it was
+added. A change to it needs a new review. The parity run prints the name of each input it does
+not compare.

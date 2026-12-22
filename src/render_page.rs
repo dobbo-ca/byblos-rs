@@ -220,6 +220,8 @@ mod tests {
     use super::*;
     use crate::build::{BuildPage, build_pdf};
     use crate::encoded::{ColorSpace, EncodedImage};
+    use crate::image::png_write::encode_paletted;
+    use crate::image::{Color, Paletted};
     use std::fmt::Write as _;
 
     /// A zlib stream of `raw` made of stored blocks.
@@ -398,5 +400,75 @@ mod tests {
         // (20,180)-(220,380).
         assert!(!is_white(&img, 50, 80), "the whole page was abandoned");
         assert!(is_white(&img, 100, 300), "the corrupt image drew something");
+    }
+
+    /// One line per standard-14 font, none embedded and none with `/Widths`.
+    fn standard_14_pdf() -> Vec<u8> {
+        const FONTS: [&str; 14] = [
+            "Helvetica",
+            "Helvetica-Bold",
+            "Helvetica-Oblique",
+            "Helvetica-BoldOblique",
+            "Times-Roman",
+            "Times-Bold",
+            "Times-Italic",
+            "Times-BoldItalic",
+            "Courier",
+            "Courier-Bold",
+            "Courier-Oblique",
+            "Courier-BoldOblique",
+            "Symbol",
+            "ZapfDingbats",
+        ];
+        // "Sphinx of quartz 0123 @&", then Euro, guillemets and oslash, then "five".
+        const TEXT: &str = "537068696E78206F662071756172747A20303132332040262080ABBB9BF82035353541";
+        let mut res = String::new();
+        let mut content = String::new();
+        for (i, name) in FONTS.iter().enumerate() {
+            let _ = write!(res, "/F{i} << /Type /Font /Subtype /Type1 /BaseFont /{name} >> ");
+            let y = 292 - 21 * i;
+            let _ = writeln!(content, "BT /F{i} 16 Tf 8 {y} Td <{TEXT}> Tj ET");
+        }
+        assemble(&[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 320] \
+                 /Resources << /Font << {res}>> >> /Contents 4 0 R >>"
+            )
+            .into_bytes(),
+            stream("", content.as_bytes()),
+        ])
+    }
+
+    /// The golden image of the substitute faces (docs/decisions/foxit-substitute-fonts.md). On a
+    /// difference the new PNG is printed as hex: `xxd -r -p` turns it back into a file to review.
+    #[test]
+    fn substitute_faces_match_the_golden_image() {
+        let img = render_px(&standard_14_pdf(), 1, 600).unwrap();
+        let (w, h) = (img.rect.dx(), img.rect.dy());
+        let mut pix = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                pix.push(img.pixel(x, y).unwrap()[0]);
+            }
+        }
+        let gray = Paletted {
+            pix,
+            stride: usize::try_from(w).unwrap(),
+            rect: img.rect,
+            palette: (0..=255).map(Color::Gray).collect(),
+        };
+        let png = encode_paletted(&gray, &Limits::default(), &AtomicBool::new(false)).unwrap();
+        if png != include_bytes!("render/testdata/foxit-golden.png") {
+            for line in png.chunks(64) {
+                let mut hex = String::new();
+                for b in line {
+                    let _ = write!(hex, "{b:02x}");
+                }
+                println!("golden:{hex}");
+            }
+            panic!("the render differs from src/render/testdata/foxit-golden.png");
+        }
     }
 }
