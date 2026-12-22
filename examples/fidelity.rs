@@ -615,8 +615,22 @@ fn composite_fonts(first: usize) -> (String, Vec<String>) {
     let outlines = truetype(3, 1, [100, 0, 100]);
     let fonts = [
         ("CIDT", flat, mapped, "/FontFile2", "", outlines),
-        ("CIDC", coded, keyed.clone(), "/FontFile3", CFF, cid_cff([10, 20, 30])),
-        ("CIDV", "/Identity-V", down, "/FontFile3", CFF, cid_cff([10, 20, 30])),
+        (
+            "CIDC",
+            coded,
+            keyed.clone(),
+            "/FontFile3",
+            CFF,
+            cid_cff([10, 20, 30]),
+        ),
+        (
+            "CIDV",
+            "/Identity-V",
+            down,
+            "/FontFile3",
+            CFF,
+            cid_cff([10, 20, 30]),
+        ),
         ("CIDO", flat, keyed, "/FontFile3", OPEN, opentype()),
     ];
     let mut names = String::new();
