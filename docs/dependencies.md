@@ -38,3 +38,7 @@ adds `libfuzzer-sys`, which only that crate uses.
 The Go side of the parity harness fetches nothing: the byblos non-test sources, pdf-go, a
 trimmed jpeg-go and the public modules they build with are vendored under `tests/parity/go`
 ([parity.md](parity.md)).
+
+**Licences.** `deny.toml` allows MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause and Zlib, with one
+exception for the `pdf` crate's Adobe Core 14 metrics. The `licenses` job of `ci.yml` runs
+`cargo deny check licenses`.

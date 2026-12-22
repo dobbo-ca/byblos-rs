@@ -3,7 +3,7 @@ name = "byblos"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
-license = "Apache-2.0"
+license = "Apache-2.0 AND BSD-3-Clause"
 description = "PDF pipeline for scanned documents: page inspection, single-raster extraction, Sauvola binarisation, JBIG2, quantisation, image-to-PDF building, OCR text layers, optimisation, linearisation, provenance and thumbnails, with strict resource limits. Rust port of github.com/dobbo-ca/byblos."
 publish = false
 

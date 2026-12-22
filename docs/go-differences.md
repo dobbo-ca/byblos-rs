@@ -116,6 +116,11 @@ difference below says otherwise.
   7. **Counters.** Go's `Parses` and `PageTreeSteps` are `cfg(test)` thread-locals, as cargo runs
      tests in parallel. The measure workflow and the timing and goroutine tests are not ported.
 
+- **Substitute faces.** `render_page` draws a font with no embedded program with PDFium's Foxit
+  faces, not Go's Liberation, and so also draws Symbol and ZapfDingbats
+  ([decisions/foxit-substitute-fonts.md](decisions/foxit-substitute-fonts.md)). Glyph shapes, and
+  so the pixels, differ.
+
 ## Not checked yet
 
 - Whether Rust's `{:.N}` matches Go's `%.Nf` on every exact tie. `src/go/fmt.rs` pins the cases

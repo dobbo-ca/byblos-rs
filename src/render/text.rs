@@ -8,12 +8,12 @@
 //! matrix. Parsed programs are cached by content, so a resource dictionary aliasing one program
 //! under many `Tf` names pays the parse once.
 
-use super::cff::cff_to_sfnt;
+use super::cff::{cff_to_sfnt, cff_to_sfnt_named};
 use super::glyf::parse_glyf_index;
 use super::page::{Budget, GState, Path, Point, Renderer, path_points};
 use super::sfnt::fixed::{Int26_6, Point26_6};
 use super::sfnt::{self, GlyphIndex, SegmentOp};
-use super::substitute::{substitute_face, substitute_program};
+use super::substitute::{substitute_face, substitute_glyphs, substitute_program, substitute_widths};
 use super::type1::{T1Error, T1Font, T1Sink, parse_type1};
 use crate::content::Matrix;
 use crate::error::Result;
@@ -72,7 +72,19 @@ pub(super) struct FontProg {
     gwork: Vec<i64>,
     /// The CID-keyed CFF's charset as a CID map; `None` for any other program.
     cid2gid: Option<HashMap<u16, u16>>,
+    /// A substitute face's code to GID and advance tables; `None` for an embedded program.
+    sub: Option<Box<Substitute>>,
 }
+
+/// A substitute face's codes, resolved by glyph name (see [`cff_to_sfnt_named`]).
+pub(super) struct Substitute {
+    code2gid: [u16; 256],
+    advance: [f64; 256],
+}
+
+/// A substitute face's glyph names and overriding advances, by code.
+type SubTables = (&'static [(u8, &'static str)], &'static [(u8, f64)]);
+
 
 /// `textFont`: one `Tf` resolution, the parsed program plus the PDF-side widths.
 pub(super) struct TextFont {
@@ -96,8 +108,22 @@ fn parse_sfnt(src: &[u8], prog: &mut FontProg, lim: &Limits) {
 /// itself loads whole glyphs (`x` and `H`, the OS/2 metrics fallback), so a hostile compound
 /// bomb must be caught first (`glyf.rs`). A program whose glyphs cannot all be bounded degrades
 /// to widths-only exactly like an unparsable one.
-fn build_prog(program: &[u8], lim: &Limits) -> FontProg {
+fn build_prog(program: &[u8], sub: Option<SubTables>, lim: &Limits) -> FontProg {
     let mut prog = FontProg::default();
+    if let Some((names, widths)) = sub {
+        // A bundled substitute face: a bare CFF whose codes are mapped by glyph name.
+        if let Some(c) = cff_to_sfnt_named(program, names, widths) {
+            parse_sfnt(&c.sfnt.otf, &mut prog, lim);
+            prog.gwork = c.sfnt.gate_work;
+            if prog.fnt.is_some() {
+                prog.sub = Some(Box::new(Substitute {
+                    code2gid: c.code2gid,
+                    advance: c.advance,
+                }));
+            }
+        }
+        return prog;
+    }
     if let Some(g) = parse_glyf_index(program) {
         if g.bounded_by(lim.path_points()) {
             parse_sfnt(program, &mut prog, lim);
@@ -128,10 +154,11 @@ impl Renderer<'_> {
             return None;
         };
         // For an embedded program the key is its bytes. With none, a bundled face is
-        // substituted by name, else by descriptor flags; the face path is the key, so the file
-        // is read only on a miss. The deferred faces leave the program empty and degrade to
+        // substituted by name, else by descriptor flags; the face path is the key, so the face
+        // is read only on a miss. A face with no substitute leaves the program empty, which is
         // widths-only.
         let mut program: &[u8] = &src.program;
+        let mut sub = None;
         let key = if program.is_empty() {
             let face = substitute_face(&src.base_font, src.flags);
             let key = ProgKey::Face(face.unwrap_or(""));
@@ -140,6 +167,8 @@ impl Renderer<'_> {
                 && let Some(b) = substitute_program(&src.base_font, src.flags)
             {
                 program = b;
+                sub = substitute_glyphs(&src.base_font, src.flags)
+                    .zip(substitute_widths(&src.base_font, src.flags));
             }
             key
         } else {
@@ -154,7 +183,7 @@ impl Renderer<'_> {
         let prog = match self.progs_by.get(&key) {
             Some(p) => Rc::clone(p),
             None => {
-                let p = Rc::new(build_prog(program, self.lim));
+                let p = Rc::new(build_prog(program, sub, self.lim));
                 self.progs_by.insert(key, Rc::clone(&p));
                 p
             }
@@ -235,6 +264,12 @@ impl Renderer<'_> {
     fn fill_glyph(&mut self, gs: &GState, f: &TextFont, code: u8) -> Result<()> {
         if f.prog.t1.is_some() {
             return self.fill_t1_glyph(gs, f, code);
+        }
+        if let Some(s) = f.prog.sub.as_ref() {
+            return match s.code2gid[usize::from(code)] {
+                0 => Ok(()),
+                gid => self.fill_gid(gs, f, GlyphIndex(gid)),
+            };
         }
         let Some(fnt) = f.prog.fnt.as_ref() else {
             return Ok(());
@@ -496,6 +531,10 @@ impl TextFont {
             if let Some(t1) = self.prog.t1.as_ref() {
                 // The charstring's own hsbw width, in font units.
                 return t1.advance(code) / t1.upem;
+            }
+            if let Some(s) = self.prog.sub.as_ref() {
+                // The substitute face's advance, in font units.
+                return s.advance[usize::from(code)] / self.prog.upem;
             }
             // ppem = upem returns the advance in raw font units, the same convention the glyph
             // fill uses for the load.

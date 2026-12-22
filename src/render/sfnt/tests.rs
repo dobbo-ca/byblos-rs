@@ -1,6 +1,6 @@
 //! Tests of the sfnt port. The Go tests of x/image `sfnt_test.go` that exercise the ported API
 //! (`TestTrueTypeParse`, `TestGlyphAdvance`, `TestGoRegularGlyphIndex`, `TestGlyphIndex`,
-//! `TestPostScriptSegments`, `TestTrueTypeSegments`, `TestPPEM`), plus the byblos fonts.
+//! `TestPostScriptSegments`, `TestTrueTypeSegments`, `TestPPEM`), plus the glyphless font.
 //!
 //! Left out because the API is not ported: `TestTrueTypeParseReaderAt`, `TestBounds`,
 //! `TestMetrics`, `TestGlyphBounds`, `TestPostInfo`, `TestGlyphName`, `TestBuiltInPostNames`,
@@ -11,7 +11,6 @@ use super::fixed::{Int26_6, Point26_6};
 use super::*;
 
 const FONTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/sfnt/");
-const LIBERATION: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/render/fonts/");
 
 fn read(dir: &str, name: &str) -> Vec<u8> {
     std::fs::read(format!("{dir}{name}")).unwrap_or_else(|e| panic!("{dir}{name}: {e}"))
@@ -451,43 +450,6 @@ fn ppem() {
 }
 
 #[test]
-fn liberation_fonts_parse_and_load_every_glyph() {
-    let mut b = Buffer::default();
-    for style in ["Regular", "Bold", "Italic", "BoldItalic"] {
-        for family in ["Mono", "Sans", "Serif"] {
-            let name = format!("Liberation{family}-{style}.ttf");
-            let f = parse(LIBERATION, &name);
-            assert_eq!(f.units_per_em(), 2048, "{name}");
-            let ppem = Int26_6(f.units_per_em());
-            assert!(f.num_glyphs() > 300, "{name}: {}", f.num_glyphs());
-            for g in 0..f.num_glyphs() {
-                let x = GlyphIndex(g as u16);
-                f.load_glyph(&mut b, x, ppem)
-                    .unwrap_or_else(|e| panic!("{name} glyph {g}: {e}"));
-                f.glyph_advance(x, ppem)
-                    .unwrap_or_else(|e| panic!("{name} advance {g}: {e}"));
-            }
-            let a = f.glyph_index('A' as i32).unwrap();
-            assert_ne!(a, GlyphIndex(0), "{name}");
-            assert_eq!(f.glyph_index(0x1f4a9).unwrap(), GlyphIndex(0), "{name}");
-            if family == "Mono" {
-                // Liberation Mono is metric-compatible with Courier New.
-                assert_eq!(f.glyph_advance(a, ppem).unwrap(), Int26_6(1229), "{name}");
-            }
-        }
-    }
-    // Liberation Sans is metric-compatible with Arial.
-    let f = parse(LIBERATION, "LiberationSans-Regular.ttf");
-    let ppem = Int26_6(f.units_per_em());
-    let adv = |c: char| {
-        let x = f.glyph_index(c as i32).unwrap();
-        f.glyph_advance(x, ppem).unwrap()
-    };
-    assert_eq!(adv('A'), Int26_6(1366));
-    assert_eq!(adv(' '), Int26_6(569));
-}
-
-#[test]
 fn glyphless_font_parses() {
     let f = parse(FONTS, "glyphless.ttf");
     assert!(f.units_per_em() > 0);
@@ -542,7 +504,7 @@ fn allocation_budget() {
 #[test]
 fn hostile_input_never_panics() {
     let l = Limits::default();
-    let data = read(LIBERATION, "LiberationSans-Regular.ttf");
+    let data = read(FONTS, "Go-Regular.ttf");
     // Truncations.
     for n in (0..data.len()).step_by(997) {
         let _ = Font::parse(&data[..n], &l);

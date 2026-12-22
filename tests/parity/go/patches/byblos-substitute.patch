@@ -1,0 +1,55 @@
+diff --git a/internal/render/substitute.go b/internal/render/substitute.go
+index 4a93651..db1818b 100644
+--- a/internal/render/substitute.go
++++ b/internal/render/substitute.go
+@@ -23,12 +23,12 @@ package render
+ // 0x20-0x7e.
+ 
+ import (
+-	"embed"
+ 	"strings"
+ )
+ 
+-//go:embed fonts/Liberation*.ttf
+-var substituteFonts embed.FS
++// Substituted is set when a font with no embedded program was resolved. byblos-rs draws such a
++// font with other faces, so the parity oracle does not compare that render.
++var Substituted bool
+ 
+ // FontDescriptor flag bits (ISO 32000-1 table 123; the spec numbers bits
+ // from 1, so Serif is "bit 2" = 1<<1).
+@@ -90,17 +90,3 @@ func substituteFace(baseFont string, flags int) string {
+ 	}
+ 	return "fonts/Liberation" + family + "-" + style + ".ttf"
+ }
+-
+-// substituteProgram returns the bundled TrueType bytes for a non-embedded
+-// font, or nil for the deferred faces.
+-func substituteProgram(baseFont string, flags int) []byte {
+-	face := substituteFace(baseFont, flags)
+-	if face == "" {
+-		return nil
+-	}
+-	b, err := substituteFonts.ReadFile(face)
+-	if err != nil {
+-		return nil
+-	}
+-	return b
+-}
+diff --git a/internal/render/text.go b/internal/render/text.go
+index 45da26e..c97fbe7 100644
+--- a/internal/render/text.go
++++ b/internal/render/text.go
+@@ -146,11 +146,7 @@ func (r *renderer) resolveFont(name string) *textFont {
+ 		// stage parses.
+ 		face := substituteFace(src.BaseFont, src.Flags)
+ 		key = sha256.Sum256([]byte("substitute:" + face))
+-		if _, hit := r.progsBy[key]; !hit && face != "" {
+-			if b, err := substituteFonts.ReadFile(face); err == nil {
+-				program = b
+-			}
+-		}
++		Substituted = true
+ 	} else {
+ 		key = sha256.Sum256(program)
+ 	}
