@@ -96,6 +96,31 @@ const FIXTURES: &[(&str, &str)] = &[
         "zero-width",
         "0 w 10 10 m 134 40 l S 10 70 m 134 70 l S 20 80 40 40 re S",
     ),
+    // The images are the objects of `images`, 8x8 samples in four flat quarters unless said.
+    ("image-gray", "q 120 0 0 120 12 12 cm /G8 Do Q"),
+    ("image-rgb", "q 120 0 0 120 12 12 cm /RGB Do Q"),
+    ("image-1bit", "q 120 0 0 120 12 12 cm /B1 Do Q"),
+    ("image-stencil", "1 0 0 rg q 120 0 0 120 12 12 cm /IM Do Q"),
+    ("image-indexed", "q 120 0 0 120 12 12 cm /IX Do Q"),
+    ("image-4bit", "q 120 0 0 120 12 12 cm /G4 Do Q"),
+    ("image-decode", "q 120 0 0 120 12 12 cm /INV Do Q"),
+    ("image-soft-mask", "q 120 0 0 120 12 12 cm /SOFT Do Q"),
+    ("image-colour-key", "q 120 0 0 120 12 12 cm /KEY Do Q"),
+    (
+        "image-inline",
+        "q 120 0 0 120 12 12 cm BI /W 4 /H 4 /CS /G /BPC 8 /F /AHx \
+         ID 00005050 00005050 a0a0ffff a0a0ffff> EI Q",
+    ),
+    ("image-quarter-turn", "q 0 120 -120 0 132 12 cm /RGB Do Q"),
+    ("image-flip-x", "q -120 0 0 120 132 12 cm /RGB Do Q"),
+    ("image-flip-y", "q 120 0 0 -120 12 132 cm /RGB Do Q"),
+    (
+        "image-turned",
+        "q 77.94 45 -45 77.94 55.53 10.53 cm /RGB Do Q",
+    ),
+    // 240 samples on 75 pixels.
+    ("image-downscaled", "q 36 0 0 36 54 54 cm /BIG Do Q"),
+    ("image-flate", "q 120 0 0 120 12 12 cm /FL Do Q"),
 ];
 
 /// The fixtures compared again at the production resolutions, with the tighter radius.
@@ -194,19 +219,123 @@ fn stream(dict: &str, content: &str) -> String {
     format!("<< {dict} /Length {n} >>\nstream\n{content}\nendstream")
 }
 
-/// A one page document with `content` and the form `/F0`.
+/// The samples of a square image in four quarters, each row padded to a byte. `value` gets the
+/// quarter (0 1 over 2 3) and the component.
+fn pack(side: usize, bits: usize, n: usize, value: impl Fn(usize, usize) -> u8) -> Vec<u8> {
+    let row = (side * n * bits).div_ceil(8);
+    let mut out = vec![0; row * side];
+    for y in 0..side {
+        for i in 0..side * n {
+            let quarter = i / n * 2 / side + y * 2 / side * 2;
+            out[y * row + i * bits / 8] |= value(quarter, i % n) << (8 - bits - i * bits % 8);
+        }
+    }
+    out
+}
+
+/// A zlib stream of one stored block.
+fn zlib(data: &[u8]) -> Vec<u8> {
+    let n = u16::try_from(data.len()).expect("one stored block");
+    let (mut a, mut b) = (1, 0);
+    for byte in data {
+        a = (a + u32::from(*byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    let mut out = vec![0x78, 0x01, 0x01];
+    out.extend(n.to_le_bytes());
+    out.extend((!n).to_le_bytes());
+    out.extend(data);
+    out.extend(((b << 16) | a).to_be_bytes());
+    out
+}
+
+/// An image XObject of `side` by `side`, its data in ASCIIHex before any of `filters`.
+fn image(side: usize, filters: &str, dict: &str, data: &[u8]) -> String {
+    let mut hex = String::new();
+    for byte in data {
+        hex += &format!("{byte:02x}");
+    }
+    hex.push('>');
+    let dict = format!(
+        "/Type /XObject /Subtype /Image /Width {side} /Height {side} \
+         /Filter [/ASCIIHexDecode {filters}] {dict}"
+    );
+    stream(&dict, &hex)
+}
+
+/// The images every fixture can draw, by name. The first is object 6, the next 7, and so on.
+fn images() -> Vec<(&'static str, String)> {
+    const GRAY: &str = "/ColorSpace /DeviceGray /BitsPerComponent 8";
+    const RGB: &str = "/ColorSpace /DeviceRGB /BitsPerComponent 8";
+    let gray = pack(8, 8, 1, |q, _| [0, 80, 160, 255][q]);
+    // Red, green, blue and white.
+    let rgb = pack(8, 8, 3, |q, c| if q == 3 || q == c { 255 } else { 0 });
+    let bilevel = pack(8, 1, 1, |q, _| [0, 1, 1, 0][q]);
+    let alpha = pack(8, 8, 1, |q, _| [255, 160, 80, 0][q]);
+    let blue = pack(8, 8, 3, |_, c| if c == 2 { 255 } else { 0 });
+    let index = pack(8, 8, 1, |q, _| [0, 1, 2, 3][q]);
+    let four = pack(8, 4, 1, |q, _| [0, 5, 10, 15][q]);
+    let big = pack(240, 8, 1, |q, _| [0, 80, 160, 255][q]);
+    vec![
+        // The soft mask of /SOFT, which names it by its number.
+        ("SM", image(8, "", GRAY, &alpha)),
+        ("G8", image(8, "", GRAY, &gray)),
+        ("RGB", image(8, "", RGB, &rgb)),
+        (
+            "B1",
+            image(
+                8,
+                "",
+                "/ColorSpace /DeviceGray /BitsPerComponent 1",
+                &bilevel,
+            ),
+        ),
+        ("IM", image(8, "", "/ImageMask true", &bilevel)),
+        (
+            "IX",
+            image(
+                8,
+                "",
+                "/ColorSpace [/Indexed /DeviceRGB 3 <ff0000 00ff00 0000ff ffffff>] \
+                 /BitsPerComponent 8",
+                &index,
+            ),
+        ),
+        (
+            "G4",
+            image(8, "", "/ColorSpace /DeviceGray /BitsPerComponent 4", &four),
+        ),
+        ("INV", image(8, "", &format!("{GRAY} /Decode [1 0]"), &gray)),
+        ("SOFT", image(8, "", &format!("{RGB} /SMask 6 0 R"), &blue)),
+        // Green is not painted.
+        (
+            "KEY",
+            image(8, "", &format!("{RGB} /Mask [0 0 255 255 0 0]"), &rgb),
+        ),
+        ("BIG", image(240, "", GRAY, &big)),
+        ("FL", image(8, "/FlateDecode", RGB, &zlib(&rgb))),
+    ]
+}
+
+/// A one page document with `content`, the form `/F0` and the images of `images`.
 fn pdf(content: &str) -> Vec<u8> {
     let form = "/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Matrix [1 0 0 1 10 10]";
-    let objects = [
+    let images = images();
+    let mut resources = "/F0 5 0 R".to_string();
+    for (i, (name, _)) in images.iter().enumerate() {
+        resources += &format!(" /{name} {} 0 R", i + 6);
+    }
+    let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
         format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {SIDE} {SIDE}] \
-             /Resources << /XObject << /F0 5 0 R >> >> /Contents 4 0 R >>"
+             /Resources << /XObject << {resources} >> >> /Contents 4 0 R >>"
         ),
         stream("", content),
         stream(form, FORM),
     ];
+    objects.extend(images.into_iter().map(|(_, object)| object));
     let mut out = "%PDF-1.7\n".to_string();
     let mut xref = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
     for (i, object) in objects.iter().enumerate() {
