@@ -984,9 +984,8 @@ fn layers(first: usize) -> (String, String, [String; 4]) {
     let group = |name: &str| format!("<< /Type /OCG /Name ({name}) >>");
     let members = |policy: &str| format!("<< /Type /OCMD /OCGs [{groups}] /P /{policy} >>");
     let catalog = format!("/OCProperties << /OCGs [{groups}] /D << /OFF [{unseen} 0 R] >> >>");
-    let names = format!(
-        "/SEEN {seen} 0 R /UNSEEN {unseen} 0 R /EITHER {either} 0 R /BOTH {both} 0 R"
-    );
+    let names =
+        format!("/SEEN {seen} 0 R /UNSEEN {unseen} 0 R /EITHER {either} 0 R /BOTH {both} 0 R");
     let objects = [
         group("seen"),
         group("unseen"),
