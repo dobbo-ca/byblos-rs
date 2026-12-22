@@ -1504,3 +1504,172 @@ fn text_font_zapf_dingbats_and_a_type1_encoding_without_names() {
     );
     assert_eq!(shown(&f, b"A"), "A");
 }
+
+/// A one-page document: `page` extends the page dictionary, `extra` are objects 4 and up.
+fn strict_pdf(page: &str, extra: &[Vec<u8>]) -> Vec<u8> {
+    let mut objs = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 100] >>".to_vec(),
+        format!("<< /Type /Page /Parent 2 0 R {page} >>").into_bytes(),
+    ];
+    objs.extend_from_slice(extra);
+    pdf_of_bytes(&objs)
+}
+
+#[test]
+fn strict_page_reads_boxes_unit_and_every_content_element() {
+    let data = strict_pdf(
+        "/CropBox [10 10 300 90] /Rotate -90 /UserUnit 2 /Contents [4 0 R 5 0 R]",
+        &[
+            stream_obj("", b"q"),
+            stream_obj("/Filter /FlateDecode", &zlib_stored(b"Q")),
+        ],
+    );
+    let p = open_default(&data).strict_page(1, &never()).unwrap();
+    assert_eq!(p.media_box, rect(0.0, 0.0, 200.0, 100.0));
+    assert_eq!(p.crop_box, rect(10.0, 10.0, 200.0, 90.0));
+    assert_eq!((p.rotate, p.user_unit), (270, 2.0));
+    assert_eq!(p.content, b"q\nQ");
+}
+
+#[test]
+fn strict_page_refuses_what_page_passes_over() {
+    let whole = zlib_stored(b"q Q");
+    let cut = &whole[..whole.len() - 5];
+    let cases = [
+        (
+            "missing element",
+            "/Contents [4 0 R 9 0 R]",
+            stream_obj("", b"q"),
+        ),
+        (
+            "null element",
+            "/Contents [4 0 R null]",
+            stream_obj("", b"q"),
+        ),
+        (
+            "element not a stream",
+            "/Contents [4 0 R]",
+            b"<< >>".to_vec(),
+        ),
+        (
+            "cut Flate",
+            "/Contents 4 0 R",
+            stream_obj("/Filter /FlateDecode", cut),
+        ),
+        (
+            "image codec",
+            "/Contents 4 0 R",
+            stream_obj("/Filter /DCTDecode", b"x"),
+        ),
+        (
+            "cut LZW",
+            "/Contents 4 0 R",
+            stream_obj("/Filter /LZWDecode", &[0x80, 0x1c, 0x60]),
+        ),
+        (
+            "cut RunLength",
+            "/Contents 4 0 R",
+            stream_obj("/Filter /RunLengthDecode", &[0x00, b'q']),
+        ),
+        (
+            "DecodeParms of the wrong type",
+            "/Contents 4 0 R",
+            stream_obj("/Filter /FlateDecode /DecodeParms 7", &whole),
+        ),
+        ("dangling CropBox", "/CropBox 9 0 R", b"null".to_vec()),
+        ("Resources not a dict", "/Resources 4 0 R", b"[]".to_vec()),
+        ("zero UserUnit", "/UserUnit 0", b"null".to_vec()),
+    ];
+    for (name, page, obj) in cases {
+        let data = strict_pdf(page, &[obj]);
+        let got = open_default(&data).strict_page(1, &never());
+        assert!(matches!(got, Err(Error::Malformed(_))), "{name}: {got:?}");
+    }
+}
+
+#[test]
+fn strict_resources_separate_absent_from_broken() {
+    let data = strict_pdf(
+        "/Resources << /ExtGState << /G 4 0 R /H 9 0 R >> /ColorSpace 9 0 R >>",
+        &[b"<< /ca 0.5 /LW (x) >>".to_vec()],
+    );
+    let mut d = open_default(&data);
+    let sc = d.strict_page(1, &never()).unwrap().scope;
+    assert!(
+        d.strict_resource(sc, b"ExtGState", b"No")
+            .unwrap()
+            .is_none()
+    );
+    assert!(d.strict_resource(sc, b"ColorSpace", b"CS0").is_err());
+    let h = d.strict_resource(sc, b"ExtGState", b"H").unwrap().unwrap();
+    assert!(d.strict_resolve(&h).is_err());
+    let g = d.strict_resource(sc, b"ExtGState", b"G").unwrap().unwrap();
+    let pdf::object::Object::Dict(g) = d.strict_resolve(&g).unwrap() else {
+        panic!("not a dict");
+    };
+    assert_eq!(d.strict_number(&g, b"ca").unwrap(), Some(0.5));
+    assert_eq!(d.strict_number(&g, b"CA").unwrap(), None);
+    assert!(d.strict_number(&g, b"LW").is_err());
+}
+
+#[test]
+fn strict_annots_select_the_appearance() {
+    let form = stream_obj("/Subtype /Form /BBox [0 0 1 1]", b"0 0 1 1 re f");
+    let data = strict_pdf(
+        "/Annots [4 0 R]",
+        &[
+            b"<< /Subtype /Widget /Rect [9 9 1 1] /AS /On /AP << /N << /On 5 0 R >> >> >>".to_vec(),
+            form,
+        ],
+    );
+    let mut d = open_default(&data);
+    d.strict_page(1, &never()).unwrap();
+    let a = d.strict_annots(1, &never()).unwrap();
+    assert_eq!(a[0].rect, Some(rect(1.0, 1.0, 9.0, 9.0)));
+    let sd = a[0].appearance.as_ref().unwrap();
+    let c = d.strict_stream_content(sd, &never()).unwrap();
+    assert_eq!(c.as_slice(), b"0 0 1 1 re f");
+
+    for annots in ["/Annots [9 0 R]", "/Annots 9 0 R", "/Annots [null]"] {
+        let mut d = open_default(&strict_pdf(annots, &[]));
+        assert!(d.strict_annots(1, &never()).is_err(), "{annots}");
+    }
+}
+
+#[test]
+fn strict_page_reads_what_pdf_rs_would_drop() {
+    // An indirect predictor, then LZW and RunLength with their end markers.
+    let data = strict_pdf(
+        "/Contents [4 0 R 7 0 R 8 0 R]",
+        &[
+            stream_obj(
+                "/Filter [/FlateDecode] /DecodeParms << /Predictor 5 0 R /Columns 6 0 R >>",
+                &zlib_stored(&[0, b'q', b' ', b'Q']),
+            ),
+            b"12".to_vec(),
+            b"3".to_vec(),
+            stream_obj("/Filter /LZWDecode", &[0x80, 0x1c, 0x60, 0x20]),
+            stream_obj("/Filter /RunLengthDecode", &[0x00, b'Q', 0x80]),
+        ],
+    );
+    let p = open_default(&data).strict_page(1, &never()).unwrap();
+    assert_eq!(p.content, b"q Q\nq\nQ");
+
+    // A lazy open leaves a stream marked as an image unread.
+    let data = strict_pdf("/Contents 4 0 R", &[stream_obj("/Subtype /Image", b"q Q")]);
+    let data = std::sync::Arc::new(data);
+    let mut d = super::doc::open_lazy(data, &Limits::default(), &never()).unwrap();
+    assert_eq!(d.strict_page(1, &never()).unwrap().content, b"q Q");
+}
+
+#[test]
+fn strict_page_inherits_along_the_kids_path() {
+    let data = pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 1200 1700] >>",
+        "<< /Type /Page >>",
+    ]);
+    let p = open_default(&data).strict_page(1, &never()).unwrap();
+    assert_eq!(p.media_box, rect(0.0, 0.0, 1200.0, 1700.0));
+}

@@ -455,3 +455,25 @@ fn fuzz_seeds_terminate() {
         );
     }
 }
+
+#[test]
+fn inline_image_keeps_its_dictionary_and_data() {
+    let cases: [(&str, &[u8], &[u8]); 4] = [
+        (
+            "BI /W 2 /H 1 /BPC 8 /CS /G ID EIEI Q",
+            b" /W 2 /H 1 /BPC 8 /CS /G ",
+            b"EI",
+        ),
+        ("BI /F /AHx ID 4142> EI Q", b" /F /AHx ", b"4142>"),
+        ("BI /F /Fl ID abc EI Q", b" /F /Fl ", b"abc"),
+        ("BI ID EI Q", b" ", b""),
+    ];
+    for (src, dict, data) in cases {
+        let got = lex(src.as_bytes());
+        assert_eq!(got.len(), 2, "{src}: {got:?}");
+        assert_eq!(got[0].kind, Kind::InlineImage, "{src}");
+        assert_eq!(got[0].dict, dict, "{src}");
+        assert_eq!(got[0].data, data, "{src}");
+        assert!(got[0].text.is_empty(), "{src}");
+    }
+}

@@ -185,6 +185,21 @@ impl Doc {
         Ok((pd, inh))
     }
 
+    /// The nodes from page `n` (1-based) up the `/Kids` path to the root, after a
+    /// [`Doc::page_dict`] call; `None` for a tree the index does not understand.
+    pub(super) fn page_path(&self, n: usize) -> Option<Vec<Ref>> {
+        let idx = self.pidx.as_ref()?;
+        let mut at = Some(*idx.leaves.get(n.checked_sub(1)?)?);
+        // At most the root and `MAX_INDEX_DEPTH` levels below.
+        let mut path = Vec::new();
+        while let Some(i) = at {
+            let &(r, parent) = idx.nodes.get(i)?;
+            path.push(r);
+            at = parent;
+        }
+        Some(path)
+    }
+
     fn indexed_page_dict(&mut self, n: i64) -> Option<(Dict, InheritedPageAttrs)> {
         let idx = self.pidx.as_ref()?;
         let leaf = *idx.leaves.get(usize::try_from(n.checked_sub(1)?).ok()?)?;
