@@ -110,7 +110,7 @@ dependencies = [
 [[package]]
 name = "jpeg"
 version = "0.1.0"
-source = "git+https://github.com/dobbo-ca/jpeg-rs?rev=c0cf0fcc3a5c4284bf09615cea44660247f07e99#c0cf0fcc3a5c4284bf09615cea44660247f07e99"
+source = "git+https://github.com/dobbo-ca/jpeg-rs?rev=cf437ee624d3d06edc31d43733e0bde0f3685e96#cf437ee624d3d06edc31d43733e0bde0f3685e96"
 dependencies = [
  "rayon",
 ]
@@ -134,7 +134,7 @@ dependencies = [
 [[package]]
 name = "pdf"
 version = "0.1.0"
-source = "git+https://github.com/dobbo-ca/pdf-rs?rev=3854d8e878adf27dd7edfa733baa38e05adf65dd#3854d8e878adf27dd7edfa733baa38e05adf65dd"
+source = "git+https://github.com/dobbo-ca/pdf-rs?rev=19d7419ce0e1edab39e07b3caedb3bd31ab5fb61#19d7419ce0e1edab39e07b3caedb3bd31ab5fb61"
 dependencies = [
  "deflate",
  "jpeg",
@@ -144,7 +144,7 @@ dependencies = [
 [[package]]
 name = "png"
 version = "0.1.0"
-source = "git+https://github.com/dobbo-ca/png-rs?rev=1a4cd765bb78b9c81b4efe3e1f0c9427dec5d727#1a4cd765bb78b9c81b4efe3e1f0c9427dec5d727"
+source = "git+https://github.com/dobbo-ca/png-rs?rev=31aa8d98dc1b6c5c7c5fab8f94149095520a183a#31aa8d98dc1b6c5c7c5fab8f94149095520a183a"
 dependencies = [
  "deflate",
 ]
