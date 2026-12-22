@@ -51,3 +51,7 @@ Review of the first image: the twelve Latin faces show the right family, weight 
 Symbol and ZapfDingbats draw. One known blemish: where a glyph uses the narrower AFM advance
 (the `Euro` of several faces), its outline can touch the next glyph. Text positions stay right,
 so the outlines are not scaled.
+
+Parity does not compare 179 of the 1047 `render` outputs: 28 base inputs (the born-digital
+corpus documents, their damaged variants and seven `fx-` fixtures) and their mutations.
+[foxit-parity-skips.txt](foxit-parity-skips.txt) names each one.
