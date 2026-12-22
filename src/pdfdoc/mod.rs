@@ -17,6 +17,7 @@
 //! | `pageindex` | `pageindex.go` | the page index: page lookup at the cost of the tree's depth |
 //! | `properties` | `properties.go` | [`read_properties`], [`write_properties`] |
 //! | `annots`, `buildpages`, `deterministic`, `linearize`, `optimize`, `selfwrite`, `straighten`, `text`, `write` | the Go files of the same names | filled by their own ports |
+//! | `textfont` | none | [`TextFont`]: codes, Unicode values and widths for text extraction |
 //!
 //! The `Doc` interface of Go (`pdfdoc.go:264`) is the [`Doc`] struct: its write half
 //! (`replace_image`, `write`, `add_font_resource`, `append_content`, `wrap_content`) and
@@ -42,6 +43,7 @@ pub mod properties;
 pub mod selfwrite;
 pub mod straighten;
 pub mod text;
+pub mod textfont;
 pub mod write;
 
 #[cfg(test)]
@@ -56,4 +58,5 @@ pub use linearize::{linearize, linearize_context};
 pub use optimize::optimize;
 pub use properties::{read_properties, write_properties, write_properties_at};
 pub use selfwrite::write_document;
+pub use textfont::TextFont;
 pub use write::validate;

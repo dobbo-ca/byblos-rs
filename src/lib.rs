@@ -141,6 +141,7 @@ pub mod optimize;
 pub mod render_page;
 pub mod stamp;
 pub mod substitute;
+pub mod text;
 
 pub use bitmap::Bitmap;
 pub use error::{Error, Result};

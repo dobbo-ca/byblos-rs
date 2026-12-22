@@ -26,7 +26,7 @@ jobs:
       matrix:
         arch: [x64, arm64]
         # `only` (dispatch input) narrows the matrix to one target, for a re-run after a fix.
-        target: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["content_lexer","content_walk","jbig2_decode","jbig2_decode_globals","jbig2_roundtrip","embed_png","embed_jpeg","embed_jp2","transcode_png","build_pdf","image_decode","xmp","provenance_json","pixels","dct_parse","sfnt","cff","type1","inspect","extract","open_document","render","optimize","go_sort","stamp","replace_images","build_from_pages","provenance"]') }}
+        target: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["content_lexer","content_walk","jbig2_decode","jbig2_decode_globals","jbig2_roundtrip","embed_png","embed_jpeg","embed_jp2","transcode_png","build_pdf","image_decode","xmp","provenance_json","pixels","dct_parse","sfnt","cff","type1","inspect","extract","open_document","render","optimize","go_sort","stamp","replace_images","build_from_pages","provenance","tounicode"]') }}
     timeout-minutes: 60
     env:
       MAX_TOTAL_TIME: ${{ inputs.max_total_time || '600' }}
@@ -67,7 +67,7 @@ jobs:
       - run: |
           mkdir -p corpus/${{ matrix.target }}
           docker create --name fuzz -e MAX_TOTAL_TIME -e TARGET=${{ matrix.target }} byblos-fuzz:local \
-            sh -c 'SEEDS=tests/fuzz/seeds/$TARGET; case $TARGET in go_sort|content_lexer|content_walk|jbig2_roundtrip|build_pdf|pixels|provenance_json|xmp) ;; *) SEEDS="$SEEDS tests/fuzz/seeds/data";; esac; cargo +nightly fuzz run --fuzz-dir tests/fuzz $TARGET tests/fuzz/corpus/$TARGET $SEEDS -- -max_total_time=$MAX_TOTAL_TIME -timeout=20 -rss_limit_mb=2048 -malloc_limit_mb=512'
+            sh -c 'SEEDS=tests/fuzz/seeds/$TARGET; case $TARGET in go_sort|content_lexer|content_walk|jbig2_roundtrip|build_pdf|pixels|provenance_json|xmp|tounicode) ;; *) SEEDS="$SEEDS tests/fuzz/seeds/data";; esac; cargo +nightly fuzz run --fuzz-dir tests/fuzz $TARGET tests/fuzz/corpus/$TARGET $SEEDS -- -max_total_time=$MAX_TOTAL_TIME -timeout=20 -rss_limit_mb=2048 -malloc_limit_mb=512'
           docker cp corpus fuzz:/src/tests/fuzz/
           docker start -a fuzz
       - if: failure()

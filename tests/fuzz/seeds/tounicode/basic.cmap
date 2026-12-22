@@ -1,0 +1,5 @@
+/CIDInit /ProcSet findresource begin 12 dict begin begincmap
+1 begincodespacerange <0000> <FFFF> endcodespacerange
+2 beginbfchar <0003> <00660069> <0004> <D83DDE00> endbfchar
+2 beginbfrange <0010> <0020> <0041> <0030> <0032> [<0078> <0079> <007A>] endbfrange
+endcmap end end

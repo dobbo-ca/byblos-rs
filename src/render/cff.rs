@@ -1089,6 +1089,41 @@ pub fn cff_to_sfnt_named(p: &[u8], names: &[(u8, &str)], widths: &[(u8, f64)]) -
     })
 }
 
+/// The glyph name of each code by a bare CFF's own encoding, empty where it has none.
+/// `None` for a malformed or CID-keyed program and for the Expert encoding and charsets.
+pub fn cff_builtin_encoding(p: &[u8]) -> Option<[Vec<u8>; 256]> {
+    let (_, pos) = cff_index(p, usize::from(*p.get(2)?))?; // Name INDEX
+    let (tops, pos) = cff_index(p, pos)?;
+    let (strings, _) = cff_index(p, pos)?;
+    let top = cff_dict(tops.first()?)?;
+    if top.contains_key(&1230) {
+        return None; // ROS: CID-keyed
+    }
+    let offset = |op: i32| top.get(&op).map_or(Some(0), |v| dict_offset(v, p.len()));
+    let (glyphs, _) = cff_index(p, dict_offset(top.get(&17)?, p.len())?)?; // CharStrings
+    let sids = cff_charset_sids(p, offset(15)?, glyphs.len())?;
+    let code2gid = cff_code2gid(p, offset(16)?, &sids)?;
+    let standard: Vec<&str> = T1_STD_NAMES.split_whitespace().collect();
+    Some(std::array::from_fn(|code| {
+        let gid = code2gid.get(code).copied().unwrap_or(0);
+        let Some(&sid) = sids.get(usize::from(gid)).filter(|_| gid != 0) else {
+            return Vec::new();
+        };
+        // SIDs from 391 name the String INDEX.
+        match usize::from(sid).checked_sub(391) {
+            // Any SID may name one huge string; over 127 bytes is no PDF name (annex C).
+            Some(i) => strings
+                .get(i)
+                .filter(|s| s.len() <= 127)
+                .map(|s| s.to_vec()),
+            None => standard
+                .get(usize::from(sid))
+                .map(|s| s.as_bytes().to_vec()),
+        }
+        .unwrap_or_default()
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::glyf::parse_glyf_index;
@@ -1913,5 +1948,14 @@ mod tests {
         assert_eq!(cff_standard_sid(176), 0);
         assert_eq!(cff_standard_sid(0), 0);
         assert_eq!(cff_standard_sid(255), 0);
+    }
+
+    #[test]
+    fn builtin_encoding_of_a_bare_cff() {
+        let p = include_bytes!("fonts/FoxitSans.cff");
+        let names = cff_builtin_encoding(p).unwrap();
+        assert_eq!(names[usize::from(b'A')], b"A");
+        assert!(names[0].is_empty());
+        assert!(cff_builtin_encoding(&p[..16]).is_none());
     }
 }
