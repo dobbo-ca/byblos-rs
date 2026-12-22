@@ -67,6 +67,7 @@ fn read<T>(
         d: &mut d,
         lim,
         path_held: mem.hold(),
+        stamps_held: mem.hold(),
         mem,
         meter: Meter {
             used: 0,
@@ -79,6 +80,8 @@ fn read<T>(
         forms: 0,
         fonts: HashMap::new(),
         font_bytes: 0,
+        stamps: Vec::new(),
+        last_stamp: 0,
     };
     let font = Object::Ref(Ref {
         num: 5,

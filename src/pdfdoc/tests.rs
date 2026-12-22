@@ -46,7 +46,7 @@ fn pdf_of(bodies: &[&str]) -> Vec<u8> {
 }
 
 /// `build_pdf` for bodies that hold binary stream data.
-fn pdf_of_bytes(bodies: &[Vec<u8>]) -> Vec<u8> {
+pub(crate) fn pdf_of_bytes(bodies: &[Vec<u8>]) -> Vec<u8> {
     let mut buf = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
     for (i, b) in bodies.iter().enumerate() {

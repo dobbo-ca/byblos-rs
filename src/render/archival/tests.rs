@@ -5,6 +5,8 @@ use super::*;
 use crate::opendoc::open_document;
 use crate::pdfdoc::tests::{stream_obj, strict_pdf};
 
+mod alpha;
+mod annots;
 mod images;
 
 const BLACK: [u8; 3] = [0, 0, 0];
@@ -435,12 +437,12 @@ fn unsupported_and_missing_resources_are_refused() {
         ("", "/G gs", "resource"),
         ("/ExtGState << /G [] >>", "/G gs", "resource"),
         (
-            "/ExtGState << /G << /ca 0.5 >> >>",
+            "/ExtGState << /G << /ca -0.1 >> >>",
             "/G gs",
             "constant-alpha",
         ),
         (
-            "/ExtGState << /G << /CA 0.1 >> >>",
+            "/ExtGState << /G << /CA -0.1 >> >>",
             "/G gs",
             "constant-alpha",
         ),
@@ -534,12 +536,13 @@ fn damaged_pages_and_annotations_are_refused() {
         ("/Contents 4 0 R /MediaBox [0 0 0 0]", "page-box"),
         ("/Contents 4 0 R /Annots 9 0 R", "annotation"),
         ("/Contents 4 0 R /Annots [9 0 R]", "annotation"),
-        (
-            "/Contents 4 0 R /Annots [<< /Subtype /Link >>]",
-            "annotation",
-        ),
+        ("/Contents 4 0 R /Annots [<< /F (x) >>]", "annotation"),
+        ("/Contents 4 0 R /Annots [<< >>]", "annotation"),
         // Not viewed, but printed.
-        ("/Contents 4 0 R /Annots [<< /F 36 >>]", "annotation"),
+        (
+            "/Contents 4 0 R /Annots [<< /F 36 >>]",
+            "annotation-print-only",
+        ),
     ];
     for (page, what) in cases {
         let data = strict_pdf(page, &[stream_obj("", b"")]);

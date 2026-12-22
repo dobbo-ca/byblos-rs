@@ -25,6 +25,9 @@ const IMAGE_CODECS: [&[u8]; 4] = [DCT, CCITT_FAX, JBIG2, JPX];
 /// The least cap on the output of a filter before the last one, in [`Doc::strict_image_data`].
 const MIN_LAYER_BYTES: i64 = 1 << 20;
 
+/// How far up the fields above a widget are followed.
+const MAX_FIELD_DEPTH: usize = 32;
+
 /// The decode parameters that are read: of a filter whose output is bytes, and of an image codec.
 const BYTE_PARMS: [&[u8]; 5] = [
     b"Predictor",
@@ -86,6 +89,8 @@ pub struct StrictPage {
     pub content: Vec<u8>,
     /// Resource scope handle for [`Doc::strict_resource`].
     pub scope: i64,
+    /// The page's transparency group is a knockout group.
+    pub knockout: bool,
 }
 
 /// One annotation, read strictly.
@@ -101,6 +106,8 @@ pub struct StrictAnnot {
     /// `/AP /N`, when the states have no entry for `/AS`, and for a `Hidden` or `NoView`
     /// annotation, whose appearance is not read.
     pub appearance: Option<StreamDict>,
+    /// The id of that stream for the cache of decoded forms; 0 without one.
+    pub(crate) appearance_id: i64,
 }
 
 fn refuse(what: impl Display) -> Error {
@@ -399,6 +406,7 @@ impl Doc {
         }
         let res = self.strict_dict(&inh, b"Resources")?;
         let scope = self.add_scope(res, -1);
+        let knockout = self.strict_group(&pd, |_| Ok(()))?.unwrap_or(false);
 
         let elements = match self.strict_entry(&pd, b"Contents")? {
             None => Array::new(),
@@ -429,6 +437,7 @@ impl Doc {
             user_unit,
             content,
             scope,
+            knockout,
         })
     }
 
@@ -736,16 +745,21 @@ impl Doc {
             let flags = self.strict_int(&dict, b"F")?.unwrap_or(0);
             let rect = self.strict_rect(&dict, b"Rect")?;
             // Hidden (bit 2) and NoView (bit 6), ISO 32000-1 table 165.
-            let appearance = if flags & (2 | 32) != 0 {
+            let selected = if flags & (2 | 32) != 0 {
                 None
             } else {
                 self.strict_appearance(&dict, &mut held)?
+            };
+            let (appearance_id, appearance) = match selected {
+                Some((id, sd)) => (id, Some(sd)),
+                None => (0, None),
             };
             out.push(StrictAnnot {
                 dict,
                 flags,
                 rect,
                 appearance,
+                appearance_id,
             });
         }
         self.page_held.push(held);
@@ -753,7 +767,11 @@ impl Doc {
     }
 
     /// Only the selected stream is copied: many annotations can name one large `/N`.
-    fn strict_appearance(&mut self, annot: &Dict, held: &mut Held) -> Result<Option<StreamDict>> {
+    fn strict_appearance(
+        &mut self,
+        annot: &Dict,
+        held: &mut Held,
+    ) -> Result<Option<(i64, StreamDict)>> {
         let Some(ap) = annot.find(b"AP").filter(|o| !o.is_null()) else {
             return Ok(None);
         };
@@ -786,10 +804,107 @@ impl Doc {
         match self.strict_borrow(&n)? {
             o @ Object::Stream(sd) => {
                 held.grow_by(o.copy_bytes())?;
-                Ok(Some(sd.as_ref().clone()))
+                let sd = sd.as_ref().clone();
+                Ok(Some((self.identify(&n), sd)))
             }
             _ => Err(wrong_type(b"N")),
         }
+    }
+
+    /// Whether the document asks for the appearances of its form fields to be made anew
+    /// (`/NeedAppearances`, ISO 32000-1 table 218).
+    ///
+    /// # Errors
+    /// [`Error::Malformed`] when the catalog, its `/AcroForm` or the entry does not resolve or has
+    /// the wrong type; a limit, allocation or cancel error.
+    pub(crate) fn strict_need_appearances(&mut self) -> Result<bool> {
+        let mem = self.ctx.xref.mem().clone();
+        let catalog = match self.ctx.xref.catalog() {
+            Ok(c) => c,
+            Err(e) => return Err(deref_failed(&self.lim, e)),
+        };
+        let Some(form) = catalog.find(b"AcroForm").filter(|o| !o.is_null()) else {
+            return Ok(false);
+        };
+        let _held = mem.charge(form.copy_bytes())?;
+        let form = form.clone();
+        self.strict_flag(&form, b"NeedAppearances", &mut |_| Ok(()))
+    }
+
+    /// The transparency group of the page or form `dict`: whether it is a knockout group. `None`
+    /// when it has none.
+    ///
+    /// # Errors
+    /// As [`Doc::strict_need_appearances`].
+    pub(crate) fn strict_group(
+        &mut self,
+        dict: &Dict,
+        mut charge: impl FnMut(&Dict) -> Result<()>,
+    ) -> Result<Option<bool>> {
+        match dict.find(b"Group") {
+            None | Some(Object::Null) => Ok(None),
+            Some(group) => self.strict_flag(group, b"K", &mut charge).map(Some),
+        }
+    }
+
+    /// The boolean `key` of the dictionary that `o` is or refers to, false when absent. The
+    /// dictionary is not copied: a page can use one many times.
+    fn strict_flag(
+        &mut self,
+        o: &Object,
+        key: &[u8],
+        charge: &mut impl FnMut(&Dict) -> Result<()>,
+    ) -> Result<bool> {
+        let Object::Dict(d) = self.strict_borrow(o)? else {
+            return Err(refuse("not a dictionary"));
+        };
+        charge(d)?;
+        let flag = match d.find(key) {
+            None | Some(Object::Null) => return Ok(false),
+            Some(Object::Bool(b)) => return Ok(*b),
+            Some(Object::Ref(r)) => Object::Ref(*r),
+            Some(_) => return Err(wrong_type(key)),
+        };
+        match self.strict_borrow(&flag)? {
+            Object::Bool(b) => Ok(*b),
+            _ => Err(wrong_type(key)),
+        }
+    }
+
+    /// Whether the form field of `widget` has one of `keys`, in the widget or in a field above it
+    /// (ISO 32000-1 12.7.3.1). No field is copied. `charge` is as for
+    /// [`Doc::strict_resource_charged`].
+    ///
+    /// # Errors
+    /// [`Error::Malformed`] for a `/Parent` that is not a reference to a dictionary, and for more
+    /// than `MAX_FIELD_DEPTH` of them; a limit, allocation or cancel error.
+    pub(crate) fn strict_field_has(
+        &mut self,
+        widget: &Dict,
+        keys: &[&[u8]],
+        mut charge: impl FnMut(&Dict) -> Result<()>,
+    ) -> Result<bool> {
+        let mut look = |field: &Dict| -> Result<(bool, Option<Object>)> {
+            charge(field)?;
+            let has = |key: &&[u8]| field.find(key).is_some_and(|o| !o.is_null());
+            let parent = match field.find(b"Parent") {
+                None | Some(Object::Null) => None,
+                Some(Object::Ref(r)) => Some(Object::Ref(*r)),
+                Some(_) => return Err(wrong_type(b"Parent")),
+            };
+            Ok((keys.iter().any(has), parent))
+        };
+        let (mut found, mut parent) = look(widget)?;
+        for _ in 0..MAX_FIELD_DEPTH {
+            let Some(o) = parent.filter(|_| !found) else {
+                return Ok(found);
+            };
+            let Object::Dict(field) = self.strict_borrow(&o)? else {
+                return Err(wrong_type(b"Parent"));
+            };
+            (found, parent) = look(field)?;
+        }
+        Err(refuse("form fields nest too deep"))
     }
 }
 
