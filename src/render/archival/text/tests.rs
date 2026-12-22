@@ -67,7 +67,7 @@ fn read<T>(
         d: &mut d,
         lim,
         path_held: mem.hold(),
-        stamps_held: mem.hold(),
+        spaces_held: mem.hold(), stamps_held: mem.hold(),
         mem,
         meter: Meter {
             used: 0,
@@ -78,7 +78,7 @@ fn read<T>(
         bends: Vec::new(),
         image: Rgba::new(Rect::new(0, 0, 1, 1), &lim).unwrap(),
         forms: 0,
-        fonts: HashMap::new(),
+        spaces: HashMap::new(), fonts: HashMap::new(),
         font_bytes: 0,
         stamps: Vec::new(),
         last_stamp: 0,
