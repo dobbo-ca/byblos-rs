@@ -14,7 +14,6 @@ import (
 
 	"github.com/dobbo-ca/byblos"
 	"github.com/dobbo-ca/byblos/internal/content"
-	"github.com/dobbo-ca/byblos/internal/jbig2"
 )
 
 func sortStrings(s []string) { sort.Strings(s) }
@@ -28,10 +27,8 @@ func readFileIn(dir, name string) ([]byte, bool) {
 // page stream of the symbol fixtures names it as its globals.
 const globalsName = "fx-jbig2-symbol-globals.jb2"
 
-// opJBIG2DecodeGlobals is jbig2.DecodeEmbeddedStreamWithGlobals(globals, data) with the globals of
-// globalsName, as byblos decodes a /JBIG2Globals stream. No file for the globals stream itself or
-// when the input directory has no globals file. A Go jbig2.ErrUnsupportedFeature is wrapped as
-// byblos.ErrUnsupportedJBIG2Feature, as byblos does (jbig2.go, markUnsupportedJBIG2).
+// opJBIG2DecodeGlobals decodes with the globals of globalsName, as byblos decodes a /JBIG2Globals
+// stream. No file for the globals stream itself or when the input directory has no globals file.
 func opJBIG2DecodeGlobals(in *input, _ byblos.Limits) ([]byte, error) {
 	if in.name == globalsName {
 		return nil, errSkip
@@ -40,14 +37,11 @@ func opJBIG2DecodeGlobals(in *input, _ byblos.Limits) ([]byte, error) {
 	if !ok {
 		return nil, errSkip
 	}
-	m, err := jbig2.DecodeEmbeddedStreamWithGlobals(globals, in.data)
+	m, err := decodeJBIG2(in.data, globals)
 	if err != nil {
-		if errors.Is(err, jbig2.ErrUnsupportedFeature) {
-			return nil, fmt.Errorf("%w: %v", byblos.ErrUnsupportedJBIG2Feature, err)
-		}
 		return nil, err
 	}
-	return bitmapDump(&byblos.Bitmap{Width: m.W, Height: m.H, Stride: m.Stride, Pix: m.Pix}), nil
+	return bitmapDump(m), nil
 }
 
 func readGlobals(in *input) ([]byte, bool) { return readFileIn(in.dir, globalsName) }

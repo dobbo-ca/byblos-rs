@@ -13,6 +13,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 
+	jbig2 "github.com/dobbo-ca/jbig2-go"
 	jpegcopy "github.com/dobbo-ca/jpeg-go"
 
 	"github.com/dobbo-ca/byblos/internal/content"
@@ -453,7 +454,7 @@ func ExtractPageRasterLimits(ctx context.Context, r io.ReadSeeker, page int, lim
 	if err := checkContext(ctx); err != nil {
 		return nil, err
 	}
-	d, err := pdfdoc.OpenLimits(context.Background(), r, lim) // not ctx: pdfcpu would add checks per object, which the latency table pins
+	d, err := pdfdoc.OpenLazy(context.Background(), r, lim) // not ctx: pdfcpu would add checks per object, which the latency table pins
 	if err != nil {
 		if cerr := checkContext(ctx); cerr != nil {
 			return nil, cerr
@@ -483,6 +484,7 @@ func extractPage(ctx context.Context, d pdfdoc.Doc, page int) (*PageRaster, Page
 		countFailure()
 		return nil, PageProvenance{}, err
 	}
+	p.Content = nil // inspectPage decodes it again; one copy at a time
 	_, scan, err := inspectPage(ctx, d, page)
 	if err != nil {
 		countFailure()
@@ -516,6 +518,10 @@ func extractPage(ctx context.Context, d pdfdoc.Doc, page int) (*PageRaster, Page
 		if errors.Is(err, pdfdoc.ErrUnsupportedCodec) {
 			return refuse(page, "unsupported-codec", fmt.Errorf("%w: %v", ErrUnsupportedImageCodec, err))
 		}
+		var cse *pdfdoc.UnsupportedColorSpaceError
+		if errors.As(err, &cse) {
+			return refuse(page, "unsupported-colorspace-"+cse.Space, err)
+		}
 		countFailure()
 		return nil, PageProvenance{}, err
 	}
@@ -524,13 +530,11 @@ func extractPage(ctx context.Context, d pdfdoc.Doc, page int) (*PageRaster, Page
 	case "jbig2":
 		// pdfcpu returns JBIG2 as opaque bytes rather than erroring, so nothing
 		// upstream of here has looked at them; image.Decode would not recognise
-		// them either. byblos decodes them itself (jbig2.go): the generic-region
-		// subset EncodeJBIG2Generic writes, so a byblos-compressed page is
-		// re-extractable by byblos (byb-riy), and since byb-9v0 the arithmetic
-		// symbol mode most archive scanners emit.
+		// them either. They are decoded by jbig2-go (jbig2.go): generic regions and
+		// the arithmetic symbol mode most archive scanners emit.
 		//
 		// What still diverts is the rest -- Huffman symbol coding, refinement,
-		// halftones, MMR, the three generic templates byblos does not code --
+		// halftones, MMR, the three generic templates jbig2-go does not decode --
 		// under the SAME reason string as before. The taxonomy does not gain a
 		// term for it: a page that needs a fuller JBIG2 decoder and a page that
 		// needs any JBIG2 decoder nominate the same capability, decode-jbig2,
@@ -553,8 +557,22 @@ func extractPage(ctx context.Context, d pdfdoc.Doc, page int) (*PageRaster, Page
 			return refuse(page, "unsupported-codec-jbig2",
 				fmt.Errorf("%w: jbig2: %v", ErrUnsupportedImageCodec, gerr))
 		}
-		img, err = decodeJBIG2Placement(data, globals, d.ImageInfo, placement.ID)
+		img, err = decodeJBIG2Placement(ctx, data, globals, d.ImageInfo, placement.ID)
 		if err != nil {
+			// A budget error comes first: limits.Reserve gives up only when ctx
+			// ends and wraps ctx's error in ErrMemoryLimit, so asking about the
+			// context first would turn "the budget was held" into a bare
+			// deadline and skip the Failed count, unlike a DCT decode.
+			var le *LimitError
+			if errors.As(err, &le) || errors.Is(err, ErrMemoryLimit) {
+				countFailure()
+				return nil, PageProvenance{}, err
+			}
+			// A cancellation inside the decode is the caller's, not the page's:
+			// no divert, no counter (TestCancelledExtractionDoesNotMoveTheCounters).
+			if cerr := checkContext(ctx); cerr != nil {
+				return nil, PageProvenance{}, cerr
+			}
 			// No fileType interpolation here, unlike the sibling sites: every
 			// error this branch can produce already opens with "jbig2:", so
 			// adding it again would read "jbig2: jbig2: ...".
@@ -569,7 +587,7 @@ func extractPage(ctx context.Context, d pdfdoc.Doc, page int) (*PageRaster, Page
 			//
 			// Measured over the pinned sample at 23a3470: 37 pages reach here,
 			// 36 for a coding mode and 1 for damage.
-			if errors.Is(err, ErrUnsupportedJBIG2Feature) {
+			if errors.Is(err, jbig2.ErrUnsupportedFeature) {
 				return refuse(page, "unsupported-codec-jbig2",
 					fmt.Errorf("%w: %v (%w)", ErrUnsupportedImageCodec, err, &NotImplemented{
 						Capability: "decode-jbig2",
@@ -644,10 +662,16 @@ func extractPage(ctx context.Context, d pdfdoc.Doc, page int) (*PageRaster, Page
 		// returns the same shape of error for a compression it does not
 		// implement and for a TIFF that is simply corrupt, so this site cannot
 		// tell which it is holding. The jbig2 arm above can only make that call
-		// because internal/jbig2 draws the line itself and says so with
+		// because jbig2-go draws the line itself and says so with
 		// ErrUnsupportedFeature. Give a decoder here the same sentinel (byb-2bx)
 		// and this arm can name its capability the same way.
-		return refuse(page, "unsupported-codec-"+fileType,
+		reason := "unsupported-codec-" + fileType
+		if bytes.HasPrefix(data, []byte{0xFF, 0xD8}) {
+			if f, ok := dct.Parse(data); ok && f.Variant() != "" {
+				reason = "unsupported-codec-dct-" + f.Variant()
+			}
+		}
+		return refuse(page, reason,
 			fmt.Errorf("%w: %s: %v", ErrUnsupportedImageCodec, fileType, err))
 	}
 	out := &PageRaster{

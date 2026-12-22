@@ -56,8 +56,8 @@ and marks a ratio (Rust over Go) above 1.10 with `SLOW`. It exits 0: it is a rep
 | Class | Inputs (file name) | Timed operation |
 |---|---|---|
 | `sauvola` | PNG, JPEG: `fx-img2pdf-*`, `gen-*` | `Sauvola` |
-| `jbig2-encode` | PBM: `sauvola-*`, `fx-jbig2-*` | `EncodeJBIG2Generic` |
-| `jbig2-decode` | JBIG2: `fx-jbig2-*.jb2` (streams that decode without globals) | `DecodeJBIG2Generic` |
+| `jbig2-encode` | PBM: `sauvola-*`, `fx-jbig2-*` | `EncodeJBIG2Generic` (Go: jbig2-go `Encode`) |
+| `jbig2-decode` | JBIG2: `fx-jbig2-*.jb2` (streams that decode without globals) | `DecodeJBIG2Generic` (Go: jbig2-go `Decode`) |
 | `downsample` | as `sauvola` | 300 to 150 dpi at declared depth 8, and at depth 1 |
 | `quantize` | as `sauvola` | PNG at 16 and 256 colours, indexed at 16 |
 | `embed-build` | PNG, JPEG, JP2: `fx-img2pdf-*`, `gen-*` | `Embed*`, `EXIFRotation`, `BuildPDF` |
