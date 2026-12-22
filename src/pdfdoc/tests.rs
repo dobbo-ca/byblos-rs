@@ -1739,9 +1739,8 @@ fn unicode_fonts_share_one_program_and_one_cid_font() {
         };
         stamp_text_layer(&base, &tl, None, &Limits::default(), &never()).unwrap()
     };
-    let subtype = |name: &'static str| {
-        move |d: &Dict| d.name_entry(b"Subtype") == Some(name.as_bytes())
-    };
+    let subtype =
+        |name: &'static str| move |d: &Dict| d.name_entry(b"Subtype") == Some(name.as_bytes());
     let descriptor = |d: &Dict| d.find(b"FontFile2").is_some();
 
     let ascii = stamp(["one", "two"]);
