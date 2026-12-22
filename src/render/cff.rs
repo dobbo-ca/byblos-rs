@@ -1654,10 +1654,7 @@ pub(super) mod tests {
         // ff, and the last string of Appendix A.
         let p = font(&[266, 390]);
         let own = cff_builtin_encoding(&p).expect("parses");
-        assert_eq!(
-            (&own[30][..], &own[31][..]),
-            (&b"ff"[..], &b"Semibold"[..])
-        );
+        assert_eq!((&own[30][..], &own[31][..]), (&b"ff"[..], &b"Semibold"[..]));
         let mut names = [None; 256];
         names[65] = Some(&b"ff"[..]);
         let c = cff_to_sfnt_encoded(&p, &names, &mut 0).expect("wraps");
