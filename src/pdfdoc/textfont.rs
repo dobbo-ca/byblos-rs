@@ -196,7 +196,7 @@ impl Doc {
         let held = self.ctx.xref.mem().charge(TEXT_FONT_BYTES)?;
         let mut font = TextFont {
             code_len: 1,
-            to_unicode: self.to_unicode(&dict, cancel)?,
+            to_unicode: self.load_to_unicode(&dict, cancel)?,
             encoding: Vec::new(),
             advances: Vec::new(),
             cid_widths: None,
@@ -217,7 +217,11 @@ impl Doc {
         Ok(Some((id, font)))
     }
 
-    fn load_to_unicode(&mut self, dict: &Dict, cancel: &AtomicBool) -> Result<Option<Arc<ToUnicode>>> {
+    fn load_to_unicode(
+        &mut self,
+        dict: &Dict,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Arc<ToUnicode>>> {
         // Streams are always indirect (ISO 32000-1 7.3.8).
         let Some(o @ Object::Ref(r)) = dict.0.get(b"ToUnicode".as_slice()) else {
             return Ok(None);
