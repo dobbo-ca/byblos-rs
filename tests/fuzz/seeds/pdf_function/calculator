@@ -1,0 +1,4 @@
+9<< /FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1] /Length 45 >>
+stream
+{ 2 copy gt { exch } if 1 index 1 index mul }
+endstream

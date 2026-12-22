@@ -1,0 +1,5 @@
+@<< /FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1 0 1] /Length 166 >>
+stream
+{ dup 360 mul sin abs exch dup 0.5 ge { 1 exch sub sqrt } { 2 exp % a comment
+} ifelse dup 100 mul cvi 7 mod 7 div 3 1 roll 2 index 3 -1 roll 1 add ln 4 2 roll exch }
+endstream

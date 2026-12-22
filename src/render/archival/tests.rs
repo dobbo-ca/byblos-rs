@@ -7,6 +7,7 @@ use crate::pdfdoc::tests::{stream_obj, strict_pdf};
 
 mod alpha;
 mod annots;
+mod colors;
 mod images;
 
 const BLACK: [u8; 3] = [0, 0, 0];
@@ -417,20 +418,20 @@ fn unsupported_and_missing_resources_are_refused() {
         ),
         ("", "/Pattern cs /P scn", "pattern"),
         (
-            "/ColorSpace << /X [/Indexed /DeviceRGB 0 <000000>] >>",
+            "/ColorSpace << /X [/Indexed /DeviceRGB 1 <000000>] >>",
             "/X cs",
             "color-space",
         ),
         (
             "/ColorSpace << /X [/Separation /A /DeviceGray 9 0 R] >>",
             "/X CS",
-            "color-space",
+            "resource",
         ),
         ("/ColorSpace << /X 7 >>", "/X cs", "color-space"),
         ("/ColorSpace << /X 9 0 R >>", "/X cs", "resource"),
         ("", "/X cs", "resource"),
         (
-            "/ColorSpace << /DefaultRGB [/CalRGB << >>] >>",
+            "/ColorSpace << /DefaultRGB [/CalRGB << /WhitePoint [1 1 1] >>] >>",
             "",
             "default-color-space",
         ),

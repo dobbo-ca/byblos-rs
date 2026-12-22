@@ -1,0 +1,74 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /ColorSpace << /DefaultGray [/ICCBased 10 0 R] /SEP [/Separation /Spot /DeviceRGB 5 0 R] /DEVN 6 0 R /LAB [/Lab << /WhitePoint [0.96422 1 0.82521] /Range [-128 127 -128 127] >>] /CGRAY [/CalGray << /WhitePoint [0.9505 1 1.089] /Gamma 2.2 >>] /CRGB [/CalRGB << /WhitePoint [0.9505 1 1.089] /Gamma [2.2 2.2 2.2] /Matrix [0.4124 0.2126 0.0193 0.3576 0.7152 0.1192 0.1805 0.0722 0.9505] >>] /ICC [/ICCBased 10 0 R] /IX [/Indexed 6 0 R 3 <00000080FF00FFFF>] >> /XObject << /I 9 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 476 >>
+stream
+/SEP cs 50 700 100 50 re f 0.5 sc 160 700 100 50 re f 0.8 scn 270 700 100 50 re f
+/DEVN cs 1 0.2 scn 50 600 100 50 re f 0.3 0.9 scn 160 600 100 50 re f
+/LAB cs 60 50 -40 sc 50 500 100 50 re f /CGRAY cs 0.5 sc 160 500 100 50 re f
+/CRGB CS 0.9 0.3 0.1 SC 12 w 50 450 m 370 450 l S /ICC cs 0.4 sc 270 500 100 50 re f
+/IX cs 1 sc 400 600 100 50 re f
+q 300 0 0 300 50 100 cm /I Do Q
+q 100 0 0 100 400 100 cm BI /W 2 /H 2 /BPC 8 /CS /LAB /F /AHx ID FF8080 80FF80 8080FF 000000> EI Q
+endstream
+endobj
+5 0 obj
+<< /FunctionType 3 /Domain [0 1] /Functions [7 0 R 8 0 R] /Bounds [0.6] /Encode [0 1 1 0] >>
+endobj
+6 0 obj
+[/DeviceN [/A /B] /DeviceRGB 11 0 R]
+endobj
+7 0 obj
+<< /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [1 0 0.2] /N 1.5 >>
+endobj
+8 0 obj
+<< /FunctionType 0 /Domain [0 1] /Range [0 1 0 1 0 1] /Size [3] /BitsPerSample 8 /Filter /ASCIIHexDecode /Length 21 >>
+stream
+FF0033 80FF00 0000FF>
+endstream
+endobj
+9 0 obj
+<< /Type /XObject /Subtype /Image /Width 4 /Height 4 /BitsPerComponent 4 /ColorSpace 6 0 R /Decode [0 1 1 0] /Filter /ASCIIHexDecode /Length 40 >>
+stream
+0123 4567 89AB CDEF FEDC BA98 7654 3210>
+endstream
+endobj
+10 0 obj
+<< /N 1 /Length 8 >>
+stream
+not read
+endstream
+endobj
+11 0 obj
+<< /FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1] /Length 53 >>
+stream
+{ 2 copy gt { exch } if 1 index 1 index mul 0.5 add }
+endstream
+endobj
+xref
+0 12
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000699 00000 n 
+0000001226 00000 n 
+0000001334 00000 n 
+0000001386 00000 n 
+0000001470 00000 n 
+0000001643 00000 n 
+0000001863 00000 n 
+0000001926 00000 n 
+trailer
+<< /Size 12 /Root 1 0 R >>
+startxref
+2085
+%%EOF

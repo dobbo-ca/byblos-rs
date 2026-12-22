@@ -223,3 +223,10 @@ path = "fuzz_targets/flatten.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "pdf_function"
+path = "fuzz_targets/pdf_function.rs"
+test = false
+doc = false
+bench = false
