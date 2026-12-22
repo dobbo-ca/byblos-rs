@@ -1,2 +1,3 @@
 # Known differences from pdftotext: one file name of tests/data/text per line, a space, and the
 # reason.
+truetype.pdf TrueType without /Encoding: poppler reads StandardEncoding, byblos WinAnsi (accepted in review); tests/text.rs holds the expected text.
