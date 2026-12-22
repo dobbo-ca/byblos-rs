@@ -28,10 +28,14 @@ pub mod fixed;
 
 mod cmap;
 mod gpos;
+mod lenient;
 mod postscript;
 mod truetype;
 
 pub(crate) use cmap::mac_roman_decode;
+#[cfg(test)]
+pub(crate) use lenient::tests as truetype_font;
+pub(crate) use lenient::{TrueType, mac_roman_names};
 
 use crate::limits::Limits;
 use fixed::{Int26_6, Point26_6};
@@ -412,6 +416,9 @@ pub(crate) struct GlyphData {
     /// `Some` (possibly empty) for a CID-keyed CFF font, as Go's non-nil slice.
     pub(crate) multi_subrs: Option<Vec<Vec<u32>>>,
     pub(crate) fd_select: postscript::FdSelect,
+    /// Draw nothing for a contour of one off-curve point, an anchor. Go, and so the strict
+    /// parser, emits a curve for it that no move starts.
+    pub(crate) skip_anchors: bool,
 }
 
 /// The tables `initializeTables` finds.

@@ -609,6 +609,31 @@ impl T1Font {
         sink: &mut S,
         work: &mut i64,
     ) -> Result<(), T1Error> {
+        self.run(cs, sink, work, false)
+    }
+
+    /// [`Self::interpret`] for a caller that must not draw part of a glyph: a charstring that
+    /// ends without endchar and an OtherSubr with no meaning here (one that blends multiple
+    /// masters, say) are [`T1Error::Skip`] too.
+    ///
+    /// # Errors
+    /// As [`Self::interpret`].
+    pub fn interpret_strict<S: T1Sink>(
+        &self,
+        cs: &[u8],
+        sink: &mut S,
+        work: &mut i64,
+    ) -> Result<(), T1Error> {
+        self.run(cs, sink, work, true)
+    }
+
+    fn run<S: T1Sink>(
+        &self,
+        cs: &[u8],
+        sink: &mut S,
+        work: &mut i64,
+        strict: bool,
+    ) -> Result<(), T1Error> {
         let mut st: Vec<f64> = Vec::new();
         let mut call: Vec<&[u8]> = Vec::new();
         let mut psq: Vec<f64> = Vec::new(); // PostScript-stack stand-in feeding `pop`
@@ -740,6 +765,7 @@ impl T1Font {
                     pen.y = 0.0;
                     st.clear();
                 }
+                14 if strict && pen.flexing => return Err(T1Error::Skip),
                 14 => return Ok(()), // endchar
                 12 => {
                     let Some(&e) = ins.first() else {
@@ -799,6 +825,10 @@ impl T1Font {
                                     pen.flex_pts.clear();
                                 }
                                 2 => {} // one flex point, already collected by its rmoveto
+                                // 12 and 13 are the counter hints.
+                                _ if strict && !matches!(oth, 3 | 12 | 13) => {
+                                    return Err(T1Error::Skip);
+                                }
                                 _ => {
                                     // hint replacement (3) and unknowns: args feed pop
                                     psq.clear();
@@ -822,6 +852,9 @@ impl T1Font {
                 }
                 _ => return Err(T1Error::Skip), // reserved
             }
+        }
+        if strict {
+            return Err(T1Error::Skip);
         }
         // Stream ran out mid-glyph (no endchar): keep what was outlined, exactly as sfnt's run
         // loop ends a Type 2 stream.
@@ -856,7 +889,7 @@ impl T1Font {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::cff::cff_to_sfnt;
     use super::super::glyf::parse_glyf_index;
     use super::*;
@@ -1123,6 +1156,64 @@ mod tests {
             self.calls
                 .push(format!("curve {x1} {y1} {x2} {y2} {x3} {y3}"));
             Ok(())
+        }
+    }
+
+    /// A raw Type 1 of rectangles 500 high with the names and widths `glyphs`. `encoding` is its
+    /// whole /Encoding clause.
+    pub(in crate::render) fn rect_font(glyphs: &[(&str, i32)], encoding: &str) -> Vec<u8> {
+        let mut charstrings = vec![(".notdef", t1cs!(0, 0, "hsbw", "endchar"))];
+        for &(name, w) in glyphs {
+            let cs = t1cs!(
+                0,
+                600,
+                "hsbw",
+                0,
+                0,
+                "rmoveto",
+                w,
+                0,
+                "rlineto",
+                0,
+                500,
+                "rlineto",
+                -w,
+                0,
+                "rlineto",
+                "closepath",
+                "endchar"
+            );
+            charstrings.push((name, cs));
+        }
+        raw_font(&charstrings, &[], encoding)
+    }
+
+    /// The strict run stops where the other keeps what it has: a charstring without endchar, an
+    /// OtherSubr that is not known, and a flex that does not end.
+    #[test]
+    fn strict_interpretation() {
+        let kept = [
+            t1cs!(0, 9, "hsbw", 1, 1, "rmoveto", "endchar"),
+            t1cs!(0, 9, "hsbw", 7, 1, 3, "callothersubr", "pop", "endchar"),
+            t1cs!(0, 9, "hsbw", 7, 1, 12, "callothersubr", "endchar"),
+        ];
+        let stopped = [
+            t1cs!(0, 9, "hsbw", 1, 1, "rmoveto"),
+            t1cs!(0, 9, "hsbw", 7, 1, 14, "callothersubr", "endchar"),
+            t1cs!(0, 9, "hsbw", 0, 1, "callothersubr", "endchar"),
+        ];
+        let font = bare(Vec::new());
+        let (mut sink, mut work) = (Capture::default(), 0);
+        for cs in kept.iter().chain(&stopped) {
+            assert_eq!(font.interpret(cs, &mut sink, &mut work), Ok(()));
+        }
+        for cs in &kept {
+            let got = font.interpret_strict(cs, &mut sink, &mut work);
+            assert_eq!(got, Ok(()), "{cs:?}");
+        }
+        for cs in &stopped {
+            let got = font.interpret_strict(cs, &mut sink, &mut work);
+            assert_eq!(got, Err(T1Error::Skip), "{cs:?}");
         }
     }
 

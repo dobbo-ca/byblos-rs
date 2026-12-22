@@ -6,15 +6,17 @@
 //! visible, with a comment that says why.
 //!
 //! Supported so far: path fills and strokes, clip paths, DeviceGray, DeviceRGB and DeviceCMYK,
-//! images with their masks, and Form XObjects. Text, shadings, patterns, other transparency,
-//! annotations and optional content are refused. There is no colour management: CMYK is converted
-//! the naive way, and an ICC profile is taken for the device space with as many components.
+//! images with their masks, Form XObjects, and filled or invisible text in Type 1 and TrueType
+//! fonts. Other fonts, stroked text, shadings, patterns, other transparency, annotations and
+//! optional content are refused. There is no colour management: CMYK is converted the naive way,
+//! and an ICC profile is taken for the device space with as many components.
 //!
 //! The entry point is [`Document::flatten_page`](crate::opendoc::Document::flatten_page).
 
 mod image;
 mod scan;
 mod stroke;
+mod text;
 
 use super::page::{
     Budget, Path, Point, cmyk_color, display_turn, gray_color, raster_size, rect_op, rgb_color,
@@ -26,9 +28,12 @@ use crate::limits::{Limits, check, check_cancel};
 use crate::pdfdoc::{Dict, Doc, Object};
 use pdf::{Held, Mem};
 use scan::{Clip, scan, snap};
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use stroke::{Bend, Pen, stroke};
+use text::{Font, TextState};
 
 /// A page drawn by [`Document::flatten_page`](crate::opendoc::Document::flatten_page).
 #[derive(Debug, Clone, PartialEq)]
@@ -188,6 +193,7 @@ struct State {
     /// Overprint for strokes.
     stroke_overprint: bool,
     clip: Clip,
+    text: TextState,
 }
 
 /// Exactly `N` number operands.
@@ -296,6 +302,7 @@ fn draw(d: &mut Doc, page: usize, dpi: f64, cancel: &AtomicBool) -> Flow<Flat> {
         overprint: false,
         stroke_overprint: false,
         clip: Clip::new(w, h),
+        text: TextState::initial(),
     };
     let mut r = Raster {
         d,
@@ -311,6 +318,8 @@ fn draw(d: &mut Doc, page: usize, dpi: f64, cancel: &AtomicBool) -> Flow<Flat> {
         bends: Vec::new(),
         image,
         forms: 0,
+        fonts: HashMap::new(),
+        font_bytes: 0,
     };
     // The page's own /Group is not read: with every element opaque and in the Normal blend mode,
     // a group paints the same as its elements do.
@@ -363,6 +372,10 @@ struct Raster<'a> {
     image: Rgba,
     /// Form XObjects drawn so far.
     forms: i64,
+    /// The fonts used so far, by object number.
+    fonts: HashMap<i64, Rc<Font>>,
+    /// The font programs held, against `Limits::max_render_font_bytes`.
+    font_bytes: i64,
 }
 
 impl Raster<'_> {
@@ -377,6 +390,7 @@ impl Raster<'_> {
         let mut path = Path::default();
         // The rule of a `W` or `W*` that the next painting operator applies: true for even-odd.
         let mut pending_clip: Option<bool> = None;
+        let mut text = None;
         let mut compatibility = 0usize;
         loop {
             self.meter.charge(1)?;
@@ -399,6 +413,9 @@ impl Raster<'_> {
             let op: &[u8] = &tok.text;
             match op {
                 // Graphics state.
+                // Not in a text object (ISO 32000-1 figure 9): what the text matrix is after `Q`
+                // is not settled.
+                b"q" | b"Q" if text.is_some() => return refuse("text-object"),
                 b"q" => {
                     let [] = numbers(&ops)?;
                     check("q-depth", stack.len() as i64 + 1, self.lim.gstate_depth())?;
@@ -531,9 +548,10 @@ impl Raster<'_> {
                 b"Do" => self.xobject(name(&ops)?, &gs, scope, depth)?,
 
                 // Text.
-                b"BT" | b"ET" | b"Tj" | b"TJ" | b"'" | b"\"" => return refuse("text"),
-                b"Tf" | b"Tr" | b"Tc" | b"Tw" | b"Tz" | b"TL" | b"Ts" => return refuse("text"),
-                b"Td" | b"TD" | b"Tm" | b"T*" => return refuse("text"),
+                b"BT" | b"ET" | b"Tj" | b"TJ" | b"'" | b"\"" | b"Td" | b"TD" | b"Tm" | b"T*"
+                | b"Tf" | b"Tr" | b"Tc" | b"Tw" | b"Tz" | b"TL" | b"Ts" => {
+                    self.text(op, &ops, &mut text, &mut gs, scope)?;
+                }
 
                 // Marked content paints nothing itself. Its end needs no action: the only tag
                 // that matters is refused where it starts.
@@ -559,8 +577,9 @@ impl Raster<'_> {
             ops.clear();
             self.hold_path()?;
         }
-        // Operands or a path that nothing uses: the stream was cut off.
-        if !ops.is_empty() || !path.subs.is_empty() {
+        // Operands or a path that nothing uses, or a text object that does not end: the stream was
+        // cut off.
+        if !ops.is_empty() || !path.subs.is_empty() || text.is_some() {
             return refuse("content-end");
         }
         Ok(())
@@ -733,9 +752,10 @@ impl Raster<'_> {
         };
         for key in g.0.keys() {
             match key.as_slice() {
-                // The state of text, which is refused itself, and the choice between two ways to
-                // round the edges of a stroke.
-                b"Type" | b"SA" | b"Font" | b"TK" => {}
+                // The choice between two ways to round the edges of a stroke, and whether the
+                // glyphs of a text object knock each other out, which opaque ones do not show.
+                b"Type" | b"SA" | b"TK" => {}
+                b"Font" => self.font_entry(&g, &mut gs.text)?,
                 b"LW" => self.pen_entry(&g, key, &mut gs.pen, Pen::set_width)?,
                 b"LC" => self.pen_entry(&g, key, &mut gs.pen, Pen::set_cap)?,
                 b"LJ" => self.pen_entry(&g, key, &mut gs.pen, Pen::set_join)?,

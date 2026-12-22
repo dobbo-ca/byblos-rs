@@ -121,6 +121,41 @@ const FIXTURES: &[(&str, &str)] = &[
     // 240 samples on 75 pixels.
     ("image-downscaled", "q 36 0 0 36 54 54 cm /BIG Do Q"),
     ("image-flate", "q 120 0 0 120 12 12 cm /FL Do Q"),
+    // The fonts are those of `fonts`. The glyphs are large, so that the edges, where the two scan
+    // conversions differ, are a small part of a tile.
+    (
+        "text-sans",
+        "BT /SANS 48 Tf 12 84 Td (Ag&) Tj 0 -60 Td (Rq8) Tj ET",
+    ),
+    (
+        "text-serif",
+        "BT /SERIF 48 Tf 12 84 Td (Ag&) Tj 0 -60 Td (Rq8) Tj ET",
+    ),
+    // Aring, eacute and germandbls by three ways to name them.
+    (
+        "text-encodings",
+        "BT /SANS 36 Tf 12 100 Td (\\305\\351\\337) Tj /MAC 36 Tf 0 -42 Td (\\201\\216\\247) Tj \
+         /DIFF 36 Tf 0 -42 Td (abc) Tj ET",
+    ),
+    (
+        "text-spacing",
+        "BT 40 TL /SANS 36 Tf 12 108 Td 6 Tc (AB) Tj 0 Tc 12 Tw T* (A B) Tj 0 Tw \
+         T* [(A) -500 (B)] TJ ET",
+    ),
+    (
+        "text-state",
+        "BT /SANS 36 Tf 12 96 Td 50 Tz (ABC) Tj 100 Tz 12 Ts (D) Tj 0 Ts 3 Tr (E) Tj 0 Tr \
+         0 -48 Td 1 0 0 rg (F) Tj ET",
+    ),
+    (
+        "text-turned",
+        "BT /SERIF 48 Tf 0.866 0.5 -0.5 0.866 36 24 Tm (AbC) Tj ET",
+    ),
+    ("truetype-unicode", "BT /UNI 48 Tf 12 48 Td (ABC) Tj ET"),
+    ("truetype-mac", "BT /ROMAN 48 Tf 12 48 Td (ABC) Tj ET"),
+    ("truetype-symbol", "BT /SYM 48 Tf 12 48 Td (ABC) Tj ET"),
+    // The left side bearings are not those of the outlines, which move to meet them.
+    ("text-side-bearing", "BT /BEAR 48 Tf 12 48 Td (ABC) Tj ET"),
 ];
 
 /// The fixtures compared again at the production resolutions, with the tighter radius.
@@ -249,18 +284,170 @@ fn zlib(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// An image XObject of `side` by `side`, its data in ASCIIHex before any of `filters`.
-fn image(side: usize, filters: &str, dict: &str, data: &[u8]) -> String {
+fn hex(data: &[u8]) -> String {
     let mut hex = String::new();
     for byte in data {
         hex += &format!("{byte:02x}");
     }
     hex.push('>');
+    hex
+}
+
+fn words(values: &[i16]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_be_bytes()).collect()
+}
+
+/// A glyph of one contour whose points are on the curve when `on` says so for their place.
+fn contour(points: &[(i16, i16)], on: impl Fn(usize) -> bool) -> Vec<u8> {
+    let least = |v: Vec<i16>| v.into_iter().min().unwrap_or(0);
+    let most = |v: Vec<i16>| v.into_iter().max().unwrap_or(0);
+    let x: Vec<i16> = points.iter().map(|p| p.0).collect();
+    let y: Vec<i16> = points.iter().map(|p| p.1).collect();
+    let mut out = words(&[1, least(x.clone()), least(y.clone())]);
+    out.extend(words(&[most(x.clone()), most(y.clone())]));
+    out.extend(words(&[points.len() as i16 - 1, 0]));
+    out.extend((0..points.len()).map(|i| u8::from(on(i))));
+    for axis in [x, y] {
+        let mut last = 0;
+        for v in axis {
+            out.extend(words(&[v - last]));
+            last = v;
+        }
+    }
+    out.resize(out.len().next_multiple_of(4), 0);
+    out
+}
+
+/// A TrueType program with an L, a disc and the two together for the codes A, B and C, in the
+/// `cmap` subtable of `platform` and `encoding`. `bearings` are the left side bearings.
+fn truetype(platform: i16, encoding: i16, bearings: [i16; 3]) -> Vec<u8> {
+    let l = [
+        (100, 0),
+        (100, 700),
+        (300, 700),
+        (300, 200),
+        (600, 200),
+        (600, 0),
+    ];
+    let disc = [
+        (350, 0),
+        (0, 0),
+        (0, 350),
+        (0, 700),
+        (350, 700),
+        (700, 700),
+        (700, 350),
+        (700, 0),
+    ];
+    // Offsets in words, and the disc at half its size.
+    let mut both = words(&[-1, 100, 0, 650, 700]);
+    both.extend(words(&[0x23, 1, 0, 0, 0x0b, 2, 300, 300, 0x2000]));
+    both.extend([0; 4]);
+    let glyphs = [contour(&l, |_| true), contour(&disc, |i| i % 2 == 0), both];
+
+    let mut loca = words(&[0, 0]);
+    let mut glyf = Vec::new();
+    let mut hmtx = words(&[800, 0]);
+    for (glyph, bearing) in glyphs.iter().zip(bearings) {
+        glyf.extend(glyph);
+        loca.extend(words(&[(glyf.len() / 2) as i16]));
+        hmtx.extend(words(&[800, bearing]));
+    }
+    let mut head = words(&[1, 0, 1, 0, 0, 0, 0x5f0f, 0x3cf5, 1, 1000]);
+    head.extend([0; 16]);
+    head.extend(words(&[0, 0, 700, 700, 0, 8, 2, 0, 0]));
+    let mut hhea = words(&[1, 0, 800, -200, 0, 800, 0, 0, 700, 1]);
+    hhea.extend([0; 14]);
+    hhea.extend(words(&[4]));
+    let mut maxp = words(&[1, 0, 4, 8, 1, 14, 2, 2]);
+    maxp.extend([0; 12]);
+    maxp.extend(words(&[2, 1]));
+    let mut post = words(&[3, 0]);
+    post.extend([0; 28]);
+
+    let mut cmap = words(&[0, 1, platform, encoding, 0, 12]);
+    if platform == 1 {
+        cmap.extend(words(&[0, 262, 0]));
+        let mut ids = [0; 256];
+        ids[65..68].copy_from_slice(&[1, 2, 3]);
+        cmap.extend(ids);
+    } else {
+        // One segment, at 0xf000 in a symbol font, and the one that ends the table.
+        let first: u16 = if encoding == 0 { 0xf041 } else { 0x41 };
+        let first = first as i16;
+        cmap.extend(words(&[4, 32, 0, 4, 4, 1, 0, first + 2, -1, 0]));
+        cmap.extend(words(&[first, -1, 1_i16.wrapping_sub(first), 1, 0, 0]));
+    }
+
+    let tables = [
+        ("cmap", cmap),
+        ("glyf", glyf),
+        ("head", head),
+        ("hhea", hhea),
+        ("hmtx", hmtx),
+        ("loca", loca),
+        ("maxp", maxp),
+        ("post", post),
+    ];
+    let mut out = words(&[1, 0, 8, 128, 3, 0]);
+    let mut data = Vec::new();
+    for (tag, table) in tables {
+        out.extend(tag.as_bytes());
+        out.extend([0; 4]);
+        out.extend((12 + 8 * 16 + data.len() as u32).to_be_bytes());
+        out.extend((table.len() as u32).to_be_bytes());
+        data.extend(table);
+        data.resize(data.len().next_multiple_of(4), 0);
+    }
+    out.extend(data);
+    out
+}
+
+/// The fonts every fixture can use, by name: the entries of the font dictionary, the flags and key
+/// of its descriptor, and its program.
+fn fonts() -> Vec<(&'static str, String, &'static str, Vec<u8>)> {
+    const SANS: &[u8] = include_bytes!("../src/render/fonts/FoxitSans.cff");
+    const SERIF: &[u8] = include_bytes!("../src/render/fonts/FoxitSerif.cff");
+    const CFF: &str = "/Flags 32 /FontFile3";
+    let type1 = |encoding: &str| format!("/Subtype /Type1 /Encoding {encoding}");
+    let named = "/Subtype /TrueType /Encoding /WinAnsiEncoding".to_string();
+    let coded = "/Subtype /TrueType".to_string();
+    let differences = "<< /Differences [97 /Aring /eacute /germandbls] >>";
+    let own = [100, 0, 100];
+    vec![
+        ("SANS", type1("/WinAnsiEncoding"), CFF, SANS.to_vec()),
+        ("SERIF", type1("/WinAnsiEncoding"), CFF, SERIF.to_vec()),
+        ("MAC", type1("/MacRomanEncoding"), CFF, SANS.to_vec()),
+        ("DIFF", type1(differences), CFF, SANS.to_vec()),
+        (
+            "UNI",
+            named.clone(),
+            "/Flags 32 /FontFile2",
+            truetype(3, 1, own),
+        ),
+        ("ROMAN", named, "/Flags 32 /FontFile2", truetype(1, 0, own)),
+        (
+            "SYM",
+            coded.clone(),
+            "/Flags 4 /FontFile2",
+            truetype(3, 0, own),
+        ),
+        (
+            "BEAR",
+            coded,
+            "/Flags 4 /FontFile2",
+            truetype(3, 0, [0, 50, 0]),
+        ),
+    ]
+}
+
+/// An image XObject of `side` by `side`, its data in ASCIIHex before any of `filters`.
+fn image(side: usize, filters: &str, dict: &str, data: &[u8]) -> String {
     let dict = format!(
         "/Type /XObject /Subtype /Image /Width {side} /Height {side} \
          /Filter [/ASCIIHexDecode {filters}] {dict}"
     );
-    stream(&dict, &hex)
+    stream(&dict, &hex(data))
 }
 
 /// The images every fixture can draw, by name. The first is object 6, the next 7, and so on.
@@ -317,7 +504,8 @@ fn images() -> Vec<(&'static str, String)> {
     ]
 }
 
-/// A one page document with `content`, the form `/F0` and the images of `images`.
+/// A one page document with `content`, the form `/F0`, the images of `images` and the fonts of
+/// `fonts`.
 fn pdf(content: &str) -> Vec<u8> {
     let form = "/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Matrix [1 0 0 1 10 10]";
     let images = images();
@@ -325,17 +513,47 @@ fn pdf(content: &str) -> Vec<u8> {
     for (i, (name, _)) in images.iter().enumerate() {
         resources += &format!(" /{name} {} 0 R", i + 6);
     }
+    // Each font is three objects: itself, its descriptor and its program.
+    let mut font_objects = Vec::new();
+    let mut font_names = String::new();
+    for (name, entries, descriptor, program) in fonts() {
+        let first = 6 + images.len() + font_objects.len();
+        font_names += &format!(" /{name} {first} 0 R");
+        // Both take these widths, whatever the program says.
+        let widths = "700 ".repeat(224);
+        font_objects.push(format!(
+            "<< /Type /Font /BaseFont /{name} {entries} /FirstChar 32 /LastChar 255 \
+             /Widths [{widths}] /FontDescriptor {} 0 R >>",
+            first + 1
+        ));
+        font_objects.push(format!(
+            "<< /Type /FontDescriptor /FontName /{name} /FontBBox [-200 -300 1200 1000] \
+             /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 \
+             {descriptor} {} 0 R >>",
+            first + 2
+        ));
+        let data = hex(&program);
+        let kind = if descriptor.ends_with("FontFile3") {
+            "/Subtype /Type1C".to_string()
+        } else {
+            format!("/Length1 {}", program.len())
+        };
+        let dict = format!("/Filter /ASCIIHexDecode {kind}");
+        font_objects.push(stream(&dict, &data));
+    }
     let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
         format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {SIDE} {SIDE}] \
-             /Resources << /XObject << {resources} >> >> /Contents 4 0 R >>"
+             /Resources << /XObject << {resources} >> /Font << {font_names} >> >> \
+             /Contents 4 0 R >>"
         ),
         stream("", content),
         stream(form, FORM),
     ];
     objects.extend(images.into_iter().map(|(_, object)| object));
+    objects.extend(font_objects);
     let mut out = "%PDF-1.7\n".to_string();
     let mut xref = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
     for (i, object) in objects.iter().enumerate() {

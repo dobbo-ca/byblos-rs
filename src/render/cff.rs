@@ -252,6 +252,31 @@ const CFF_STD_ENC_HIGH: [(u8, u16); 54] = [
     (251, 149),
 ];
 
+/// The CFF standard strings of SIDs 229 to 390 (5176.CFF.pdf Appendix A), which follow those of
+/// [`T1_STD_NAMES`].
+const CFF_STD_NAMES_REST: &str = "
+    exclamsmall Hungarumlautsmall dollaroldstyle dollarsuperior ampersandsmall Acutesmall
+    parenleftsuperior parenrightsuperior twodotenleader onedotenleader zerooldstyle oneoldstyle
+    twooldstyle threeoldstyle fouroldstyle fiveoldstyle sixoldstyle sevenoldstyle eightoldstyle
+    nineoldstyle commasuperior threequartersemdash periodsuperior questionsmall asuperior
+    bsuperior centsuperior dsuperior esuperior isuperior lsuperior msuperior nsuperior osuperior
+    rsuperior ssuperior tsuperior ff ffi ffl parenleftinferior parenrightinferior Circumflexsmall
+    hyphensuperior Gravesmall Asmall Bsmall Csmall Dsmall Esmall Fsmall Gsmall Hsmall Ismall
+    Jsmall Ksmall Lsmall Msmall Nsmall Osmall Psmall Qsmall Rsmall Ssmall Tsmall Usmall Vsmall
+    Wsmall Xsmall Ysmall Zsmall colonmonetary onefitted rupiah Tildesmall exclamdownsmall
+    centoldstyle Lslashsmall Scaronsmall Zcaronsmall Dieresissmall Brevesmall Caronsmall
+    Dotaccentsmall Macronsmall figuredash hypheninferior Ogoneksmall Ringsmall Cedillasmall
+    questiondownsmall oneeighth threeeighths fiveeighths seveneighths onethird twothirds
+    zerosuperior foursuperior fivesuperior sixsuperior sevensuperior eightsuperior ninesuperior
+    zeroinferior oneinferior twoinferior threeinferior fourinferior fiveinferior sixinferior
+    seveninferior eightinferior nineinferior centinferior dollarinferior periodinferior
+    commainferior Agravesmall Aacutesmall Acircumflexsmall Atildesmall Adieresissmall Aringsmall
+    AEsmall Ccedillasmall Egravesmall Eacutesmall Ecircumflexsmall Edieresissmall Igravesmall
+    Iacutesmall Icircumflexsmall Idieresissmall Ethsmall Ntildesmall Ogravesmall Oacutesmall
+    Ocircumflexsmall Otildesmall Odieresissmall OEsmall Oslashsmall Ugravesmall Uacutesmall
+    Ucircumflexsmall Udieresissmall Yacutesmall Thornsmall Ydieresissmall 001.000 001.001 001.002
+    001.003 Black Bold Book Light Medium Regular Roman Semibold";
+
 /// `cffStandardSID`: maps a byte code to its Standard Encoding SID (0 = .notdef).
 pub fn cff_standard_sid(code: u8) -> u16 {
     if (32..=126).contains(&code) {
@@ -799,6 +824,10 @@ impl<'a> CffProgram<'a> {
         let mut args: Vec<i32> = Vec::new();
         let mut call: Vec<&'a [u8]> = Vec::new();
         let mut ins = cs;
+        // As `walk_glyph`: a stream over sfnt's cap is not run, and was not charged.
+        if cs.len() > MAX_STREAM {
+            return None;
+        }
         while args.len() <= 48 {
             let (&b, rest) = ins.split_first()?;
             ins = rest;
@@ -836,6 +865,9 @@ impl<'a> CffProgram<'a> {
                     }
                     call.push(ins);
                     ins = *subrs.get(usize::try_from(idx).ok()?)?;
+                    if ins.len() > MAX_STREAM {
+                        return None;
+                    }
                     continue;
                 }
                 11 => {
@@ -863,6 +895,11 @@ impl<'a> CffProgram<'a> {
     /// nonempty charstring always charges at least one unit, so `work[gid] != 0` doubles as the
     /// walked marker.
     pub fn gate_work(&self, max_work: i64) -> Option<Vec<i64>> {
+        self.gate_work_spent(max_work, &mut 0)
+    }
+
+    /// [`Self::gate_work`], which also adds what the 256-code walk ran to `spent`.
+    fn gate_work_spent(&self, max_work: i64, spent: &mut i64) -> Option<Vec<i64>> {
         let n = self.charstrings.len();
         let mut work: Vec<i64> = try_vec(n)?;
         work.resize(n, 0);
@@ -895,12 +932,14 @@ impl<'a> CffProgram<'a> {
             if gid == 0 || gid >= n || work[gid] != 0 {
                 continue;
             }
-            if !self.walk_glyph(
+            let fits = self.walk_glyph(
                 self.charstrings[gid],
                 &self.lsubrs,
                 &mut work[gid],
                 max_work,
-            ) {
+            );
+            *spent += work[gid];
+            if !fits {
                 return None;
             }
         }
@@ -1022,6 +1061,41 @@ pub struct NamedCff {
 /// the codes whose advance replaces the charstring's (thousandths of an em), and the
 /// work gate walks those glyphs. `None` as there, and for a CID-keyed program.
 pub fn cff_to_sfnt_named(p: &[u8], names: &[(u8, &str)], widths: &[(u8, f64)]) -> Option<NamedCff> {
+    cff_to_sfnt_mapped(p, widths, false, &mut 0, |by_name, _| {
+        let mut code2gid = [0; 256];
+        for &(code, name) in names {
+            code2gid[usize::from(code)] = by_name.get(name.as_bytes()).copied().unwrap_or(0);
+        }
+        code2gid
+    })
+}
+
+/// [`cff_to_sfnt_named`] for an embedded program: a code without a name in `names` takes its glyph
+/// from the encoding of the program. The advances are 0: the font of the PDF has them. The work
+/// of the gate is added to `spent`, also when the program is refused.
+pub fn cff_to_sfnt_encoded(
+    p: &[u8],
+    names: &[Option<&[u8]>; 256],
+    spent: &mut i64,
+) -> Option<NamedCff> {
+    cff_to_sfnt_mapped(p, &[], true, spent, |by_name, own| {
+        std::array::from_fn(|code| match names[code] {
+            Some(name) => by_name.get(name).copied().unwrap_or(0),
+            None => own[code],
+        })
+    })
+}
+
+/// `map` gives the glyph of each code from the glyphs by name and the encoding of the program.
+/// An `embedded` program may use every standard string, the first glyph of a name wins, and no
+/// advance is read.
+fn cff_to_sfnt_mapped(
+    p: &[u8],
+    widths: &[(u8, f64)],
+    embedded: bool,
+    spent: &mut i64,
+    map: impl FnOnce(&HashMap<&[u8], u16>, &[u16; 256]) -> [u16; 256],
+) -> Option<NamedCff> {
     let mut c = parse_cff(p)?;
     if c.cid2gid.is_some() {
         return None;
@@ -1035,7 +1109,11 @@ pub fn cff_to_sfnt_named(p: &[u8], names: &[(u8, &str)], widths: &[(u8, f64)]) -
         None => 0,
     };
     let sids = cff_charset_sids(p, charset_off, c.charstrings.len())?;
-    let standard: Vec<&str> = T1_STD_NAMES.split_whitespace().collect();
+    let rest = if embedded { CFF_STD_NAMES_REST } else { "" };
+    let standard: Vec<&str> = T1_STD_NAMES
+        .split_whitespace()
+        .chain(rest.split_whitespace())
+        .collect();
     let mut by_name: HashMap<&[u8], u16> = HashMap::new();
     for (gid, &sid) in sids.iter().enumerate() {
         // SIDs from 391 name the String INDEX (5176.CFF.pdf Appendix A).
@@ -1044,35 +1122,39 @@ pub fn cff_to_sfnt_named(p: &[u8], names: &[(u8, &str)], widths: &[(u8, f64)]) -
             None => standard.get(usize::from(sid)).map(|n| n.as_bytes()),
         };
         if let (Some(name), Ok(gid)) = (name, u16::try_from(gid)) {
-            by_name.insert(name, gid);
+            // As `cff_code2gid` in an embedded program; a substitute face stays as it was.
+            if embedded {
+                by_name.entry(name).or_insert(gid);
+            } else {
+                by_name.insert(name, gid);
+            }
         }
     }
-    c.code2gid = [0; 256];
-    for &(code, name) in names {
-        c.code2gid[usize::from(code)] = by_name.get(name.as_bytes()).copied().unwrap_or(0);
-    }
+    c.code2gid = map(&by_name, &c.code2gid);
 
-    let gate_work = c.gate_work(MAX_CHARSTRING_WORK)?;
+    let gate_work = c.gate_work_spent(MAX_CHARSTRING_WORK, spent)?;
     let otf = cff_wrap_sfnt(p, c.charstrings.len(), c.upem, &c.code2gid)?;
 
-    // Private DICT: defaultWidthX (20) and nominalWidthX (21).
-    let &[size, off] = top.get(&18)?.as_slice() else {
-        return None;
-    };
-    let size = dict_offset(&[size], p.len())?;
-    let off = dict_offset(&[off], p.len())?;
-    let private = cff_dict(p.get(off..off.checked_add(size)?)?)?;
-    let operand = |op: i32| private.get(&op).and_then(|v| v.first()).copied();
-    let default_width = operand(20).unwrap_or(0.0);
-    let nominal_width = operand(21).unwrap_or(0.0);
     let mut advance = [0.0; 256];
-    for (slot, &gid) in advance.iter_mut().zip(&c.code2gid) {
-        if gid != 0
-            && let Some(&cs) = c.charstrings.get(usize::from(gid))
-        {
-            *slot = c
-                .width_operand(cs)
-                .map_or(default_width, |w| nominal_width + f64::from(w));
+    if !embedded {
+        // Private DICT: defaultWidthX (20) and nominalWidthX (21).
+        let &[size, off] = top.get(&18)?.as_slice() else {
+            return None;
+        };
+        let size = dict_offset(&[size], p.len())?;
+        let off = dict_offset(&[off], p.len())?;
+        let private = cff_dict(p.get(off..off.checked_add(size)?)?)?;
+        let operand = |op: i32| private.get(&op).and_then(|v| v.first()).copied();
+        let default_width = operand(20).unwrap_or(0.0);
+        let nominal_width = operand(21).unwrap_or(0.0);
+        for (slot, &gid) in advance.iter_mut().zip(&c.code2gid) {
+            if gid != 0
+                && let Some(&cs) = c.charstrings.get(usize::from(gid))
+            {
+                *slot = c
+                    .width_operand(cs)
+                    .map_or(default_width, |w| nominal_width + f64::from(w));
+            }
         }
     }
     for &(code, w) in widths {
@@ -1103,7 +1185,10 @@ pub fn cff_builtin_encoding(p: &[u8]) -> Option<[Vec<u8>; 256]> {
     let (glyphs, _) = cff_index(p, dict_offset(top.get(&17)?, p.len())?)?; // CharStrings
     let sids = cff_charset_sids(p, offset(15)?, glyphs.len())?;
     let code2gid = cff_code2gid(p, offset(16)?, &sids)?;
-    let standard: Vec<&str> = T1_STD_NAMES.split_whitespace().collect();
+    let standard: Vec<&str> = T1_STD_NAMES
+        .split_whitespace()
+        .chain(CFF_STD_NAMES_REST.split_whitespace())
+        .collect();
     Some(std::array::from_fn(|code| {
         let gid = code2gid.get(code).copied().unwrap_or(0);
         let Some(&sid) = sids.get(usize::from(gid)).filter(|_| gid != 0) else {
@@ -1125,7 +1210,7 @@ pub fn cff_builtin_encoding(p: &[u8]) -> Option<[Vec<u8>; 256]> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::glyf::parse_glyf_index;
     use super::*;
 
@@ -1409,6 +1494,24 @@ mod tests {
         })
     }
 
+    /// A bare CFF of rectangles 500 high: glyph i + 1 has the name and the width `glyphs[i]`.
+    /// `encoding` is its raw Encoding table.
+    pub(in crate::render) fn rect_font(glyphs: &[(&str, i32)], encoding: &[u8]) -> Vec<u8> {
+        let mut charstrings = vec![t2cs!("endchar")];
+        for &(_, w) in glyphs {
+            charstrings.push(t2cs!(
+                0, 0, "rmoveto", w, "hlineto", 500, "vlineto", -w, "hlineto", "endchar"
+            ));
+        }
+        build_cff(&CffOpts {
+            charstrings,
+            sids: Some((391..).take(glyphs.len()).collect()),
+            encoding: Some(encoding.to_vec()),
+            strings: glyphs.iter().map(|(n, _)| n.as_bytes().to_vec()).collect(),
+            ..CffOpts::default()
+        })
+    }
+
     /// The CID fixture: CID 7 (GID 1 through the charset-as-CID-map) is the square, drawn entirely
     /// by FD 1's local subr, while FD 0 has no subrs at all.
     fn cid_square_font() -> Vec<u8> {
@@ -1536,6 +1639,55 @@ mod tests {
             cff_to_sfnt(&bomb).is_none(),
             "the fixed-encoded entry call hid the subr bomb from the work gate"
         );
+    }
+
+    #[test]
+    fn an_embedded_program_takes_every_standard_string_and_the_first_glyph() {
+        let font = |sids: &[u16]| {
+            build_cff(&CffOpts {
+                charstrings: vec![t2cs!("endchar"), cff_square(), cff_square()],
+                sids: Some(sids.to_vec()),
+                encoding: Some(vec![0, 2, 30, 31]),
+                ..CffOpts::default()
+            })
+        };
+        // ff, and the last string of Appendix A.
+        let p = font(&[266, 390]);
+        let own = cff_builtin_encoding(&p).expect("parses");
+        assert_eq!((&own[30][..], &own[31][..]), (&b"ff"[..], &b"Semibold"[..]));
+        let mut names = [None; 256];
+        names[65] = Some(&b"ff"[..]);
+        let c = cff_to_sfnt_encoded(&p, &names, &mut 0).expect("wraps");
+        assert_eq!(c.code2gid[65], 1);
+        assert_eq!(CFF_STD_NAMES_REST.split_whitespace().count(), 391 - 229);
+
+        names[65] = Some(&b"A"[..]);
+        let twice = font(&[34, 34]);
+        let c = cff_to_sfnt_encoded(&twice, &names, &mut 0).expect("wraps");
+        assert_eq!(c.code2gid[65], 1);
+    }
+
+    #[test]
+    fn the_gate_reports_what_it_ran_and_no_width_is_read_past_the_cap() {
+        let p = build_cff(&CffOpts {
+            charstrings: vec![t2cs!("endchar"), t2cs!(-107, "callsubr", "endchar")],
+            sids: Some(vec![34]),
+            lsubrs: Some(bomb_subrs()),
+            ..CffOpts::default()
+        });
+        let mut names = [None; 256];
+        names[65] = Some(&b"A"[..]);
+        let mut spent = 0;
+        assert!(cff_to_sfnt_encoded(&p, &names, &mut spent).is_none());
+        assert!(spent > MAX_CHARSTRING_WORK, "{spent}");
+
+        // A subroutine over the cap that would leave a width behind.
+        let mut long = vec![11u8; MAX_STREAM + 1];
+        long[0] = 144;
+        let p = cff_square_font();
+        let mut c = parse_cff(&p).expect("parses");
+        c.gsubrs = vec![&long];
+        assert_eq!(c.width_operand(&[32, 29, 14]), None);
     }
 
     #[test]

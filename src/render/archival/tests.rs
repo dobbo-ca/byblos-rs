@@ -12,18 +12,18 @@ const WHITE: [u8; 3] = [255, 255, 255];
 
 /// A document of one page: `page` extends the page dictionary, `content` is object 4 and `extra`
 /// are the objects from 5.
-fn pdf(page: &str, content: &str, extra: &[Vec<u8>]) -> Vec<u8> {
+pub(super) fn pdf(page: &str, content: &str, extra: &[Vec<u8>]) -> Vec<u8> {
     let mut objs = vec![stream_obj("", content.as_bytes())];
     objs.extend_from_slice(extra);
     strict_pdf(&format!("/Contents 4 0 R {page}"), &objs)
 }
 
-fn flatten_with(data: Vec<u8>, dpi: f64, lim: &Limits) -> Result<Flat> {
+pub(super) fn flatten_with(data: Vec<u8>, dpi: f64, lim: &Limits) -> Result<Flat> {
     let never = AtomicBool::new(false);
     open_document(Arc::new(data), lim, &never)?.flatten_page(1, dpi, &never)
 }
 
-fn try_flat(page: &str, content: &str, extra: &[Vec<u8>]) -> Result<Flat> {
+pub(super) fn try_flat(page: &str, content: &str, extra: &[Vec<u8>]) -> Result<Flat> {
     flatten_with(pdf(page, content, extra), 72.0, &Limits::default())
 }
 
@@ -32,7 +32,7 @@ fn flat(content: &str) -> Flat {
 }
 
 /// The error for a page that is refused for `what`.
-fn refused(what: &'static str) -> Result<Flat> {
+pub(super) fn refused(what: &'static str) -> Result<Flat> {
     Err(Error::Unrenderable { page: 1, what })
 }
 
@@ -43,7 +43,7 @@ fn rgb(f: &Flat, x: i64, y: i64) -> [u8; 3] {
 }
 
 /// Asserts that the pixels `ink` names, as columns and rows, are black and all others white.
-fn assert_ink(f: &Flat, name: &str, ink: impl Fn(i64, i64) -> bool) {
+pub(super) fn assert_ink(f: &Flat, name: &str, ink: impl Fn(i64, i64) -> bool) {
     for y in 0..f.image.rect.dy() {
         for x in 0..f.image.rect.dx() {
             let want = if ink(x, y) { BLACK } else { WHITE };
@@ -255,7 +255,7 @@ const OPERATORS: [(&str, &str); 73] = [
     ("/P << >> BDC", ""),
     ("BI /W 1 /H 1 /BPC 8 /CS /G ID x EI", ""),
     ("/P BMC", ""),
-    ("BT", "text"),
+    ("BT ET", ""),
     ("BX", ""),
     ("0 0 m 1 1 2 2 3 3 c n", ""),
     ("1 0 0 1 0 0 cm", ""),
@@ -268,7 +268,7 @@ const OPERATORS: [(&str, &str); 73] = [
     ("/P << >> DP", ""),
     ("EI", "operator"),
     ("EMC", ""),
-    ("ET", "text"),
+    ("ET", "text-object"),
     ("BX EX", ""),
     ("0 0 9 9 re f", ""),
     ("0 0 9 9 re F", ""),
@@ -301,31 +301,32 @@ const OPERATORS: [(&str, &str); 73] = [
     ("0 SCN", ""),
     ("0 scn", ""),
     ("/S sh", "shading"),
-    ("T*", "text"),
-    ("0 Tc", "text"),
-    ("0 0 Td", "text"),
-    ("0 0 TD", "text"),
-    ("/F 9 Tf", "text"),
-    ("(x) Tj", "text"),
-    ("[(x)] TJ", "text"),
-    ("0 TL", "text"),
-    ("1 0 0 1 0 0 Tm", "text"),
-    ("0 Tr", "text"),
-    ("0 Ts", "text"),
-    ("0 Tw", "text"),
-    ("100 Tz", "text"),
+    ("BT T* ET", ""),
+    ("0 Tc", ""),
+    ("BT 0 0 Td ET", ""),
+    ("BT 0 0 TD ET", ""),
+    ("/F 9 Tf", ""),
+    ("BT /F 9 Tf (x) Tj ET", ""),
+    ("BT /F 9 Tf [(x)] TJ ET", ""),
+    ("0 TL", ""),
+    ("BT 1 0 0 1 0 0 Tm ET", ""),
+    ("0 Tr", ""),
+    ("0 Ts", ""),
+    ("0 Tw", ""),
+    ("100 Tz", ""),
     ("0 0 m 1 1 2 2 v n", ""),
     ("1 w", ""),
     ("0 0 9 9 re W n", ""),
     ("0 0 9 9 re W* n", ""),
     ("0 0 m 1 1 2 2 y n", ""),
-    ("(x) '", "text"),
-    ("0 0 (x) \"", "text"),
+    ("BT /F 9 Tf (x) ' ET", ""),
+    ("BT /F 9 Tf 0 0 (x) \" ET", ""),
 ];
 
 #[test]
 fn every_operator_is_drawn_or_refused() {
-    let page = "/Resources << /XObject << /F 5 0 R >> /ExtGState << /GS << >> >> >>";
+    let page = "/Resources << /XObject << /F 5 0 R >> /ExtGState << /GS << >> >> \
+                /Font << /F << /Subtype /Type1 /BaseFont /Helvetica >> >> >>";
     let form = [stream_obj("/Subtype /Form /BBox [0 0 9 9]", b"")];
     for (content, what) in OPERATORS {
         let got = try_flat(page, content, &form);
