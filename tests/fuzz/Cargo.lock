@@ -134,7 +134,7 @@ dependencies = [
 [[package]]
 name = "pdf"
 version = "0.1.0"
-source = "git+https://github.com/dobbo-ca/pdf-rs?rev=19d7419ce0e1edab39e07b3caedb3bd31ab5fb61#19d7419ce0e1edab39e07b3caedb3bd31ab5fb61"
+source = "git+https://github.com/dobbo-ca/pdf-rs?rev=552cffbe641bd6eb4a82e9b62e8145ff0f63b21d#552cffbe641bd6eb4a82e9b62e8145ff0f63b21d"
 dependencies = [
  "deflate",
  "jpeg",

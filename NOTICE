@@ -10,6 +10,11 @@ copyright 2014 The PDFium Authors, original code copyright 2014 Foxit Software I
 licensed under the BSD 3-Clause licence. The licence text is in src/render/fonts/LICENSE and
 in section 4 below.
 
+The pdf-rs library that this crate links embeds Roboto Regular 2.137 (copyright 2011 Google Inc.,
+Apache License, Version 2.0, the licence of this crate) and the Unicode normalisation tables of
+golang.org/x/text (BSD 3-Clause). Its NOTICE file gives the full terms, and a binary that is
+distributed with this crate keeps them.
+
 Byblos is an original implementation written from format specifications
 (ISO 32000-1:2008; ITU-T T.88). It is not derived from OCRmyPDF, Ghostscript,
 jbig2enc, pngquant, poppler, or img2pdf.
