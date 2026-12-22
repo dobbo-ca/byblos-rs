@@ -87,9 +87,8 @@ fn exponential_functions() {
         ("/N 0", "0 sc", 255),
     ];
     for (entries, ops, want) in cases {
-        let space = format!(
-            "[/Separation /S /DeviceGray << /FunctionType 2 /Domain [0 1] {entries} >>]"
-        );
+        let space =
+            format!("[/Separation /S /DeviceGray << /FunctionType 2 /Domain [0 1] {entries} >>]");
         assert_eq!(fill(&space, ops, &[]), [want; 3], "{entries}");
     }
 }
@@ -424,9 +423,8 @@ fn overprinted_colorants_are_refused() {
             "/Resources << /ColorSpace << /C {space} >> /XObject << /I 5 0 R >> \
              /ExtGState << /G << /OP true >> >> >>"
         );
-        let dict = format!(
-            "/Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace {space}"
-        );
+        let dict =
+            format!("/Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace {space}");
         let extra = [stream_obj(&dict, &[0; 4]), stream_obj("/N 4", b"")];
         for ops in ["/C cs 0 0 9 9 re f", "/C CS 0 0 9 9 re S"] {
             let got = try_flat(&page, &format!("/G gs {ops}"), &extra);
@@ -438,9 +436,8 @@ fn overprinted_colorants_are_refused() {
         assert_eq!(got.is_ok(), image, "{space}");
     }
     let cal = "[/CalGray << /WhitePoint [1 1 1] >>]";
-    let page = format!(
-        "/Resources << /ColorSpace << /C {cal} >> /ExtGState << /G << /OP true >> >> >>"
-    );
+    let page =
+        format!("/Resources << /ColorSpace << /C {cal} >> /ExtGState << /G << /OP true >> >> >>");
     assert!(try_flat(&page, "/G gs /C cs 0 0 9 9 re f", &[]).is_ok());
 }
 
