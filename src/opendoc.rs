@@ -30,6 +30,7 @@ use crate::inspect::{DocumentInfo, inspect_doc};
 use crate::limits::{Limits, check_cancel};
 use crate::pdfdoc::doc::{NEVER, open_lazy};
 use crate::pdfdoc::{Doc, is_wrong_password};
+use crate::render::archival::{Flat, flatten};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -86,6 +87,26 @@ impl Document {
     pub fn page_raster(&mut self, page: usize, cancel: &AtomicBool) -> Result<PageRaster> {
         check_cancel(cancel)?;
         let r = extract_page(&mut self.d, page, cancel).0;
+        self.d.end_page();
+        r
+    }
+
+    /// Draws all of page `page` (from 1) at `dpi`, for an image that can replace the page: the
+    /// crop box, upright, on white, without anti-aliasing. A pixel is marked when its square
+    /// overlaps the shape, so thin rules are kept. It has no Go counterpart;
+    /// [`render_page`](crate::render_page::render_page) is the thumbnail renderer, which skips
+    /// what it cannot draw.
+    ///
+    /// # Errors
+    /// [`Error::Unrenderable`] when the page has anything that is damaged or not supported
+    /// (`render::archival` has the list), or goes over a cap on the page (`max_raster_side`,
+    /// `max_raster_pixels`, `max_raster_work`, `max_path_points`, `max_form_depth`, ...): keep the
+    /// page as it is. [`Error::Alloc`], [`Error::OutOfMemory`], [`Error::Cancelled`] and a cap on
+    /// the document say nothing about the page. [`Error::Malformed`] for a page out of range and
+    /// a `dpi` that is not positive and finite.
+    pub fn flatten_page(&mut self, page: usize, dpi: f64, cancel: &AtomicBool) -> Result<Flat> {
+        check_cancel(cancel)?;
+        let r = flatten(&mut self.d, page, dpi, cancel);
         self.d.end_page();
         r
     }

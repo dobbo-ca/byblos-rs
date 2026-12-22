@@ -84,6 +84,10 @@ pub struct Limits {
     /// Caps a render's scanline filling, one unit per active edge per row (`fill-work`).
     /// Default 1 << 28.
     pub max_fill_work: i64,
+    /// Caps the work of one `Document::flatten_page` (`raster-work`): one unit per token and
+    /// source byte, active edge per row and painted pixel. It has no Go counterpart. Default
+    /// 1 << 31.
+    pub max_raster_work: i64,
     /// Caps `q` nesting in the content walk and the render (`q-depth`). Default (0): 1024.
     pub max_gstate_depth: i64,
     /// Caps Form XObject nesting in the content walk (`form-depth`). Default (0): 8.
@@ -134,6 +138,7 @@ impl Default for Limits {
             max_render_font_bytes: 16 << 20,
             max_path_points: 1 << 21,
             max_fill_work: 1 << 28,
+            max_raster_work: 1 << 31,
             max_gstate_depth: 0,
             max_form_depth: 0,
             max_form_invocations: 0,
@@ -215,6 +220,10 @@ impl Limits {
     /// `FillWork()`.
     pub fn fill_work(&self) -> i64 {
         def(self.max_fill_work, 1 << 28)
+    }
+    /// `max_raster_work` in force.
+    pub fn raster_work(&self) -> i64 {
+        def(self.max_raster_work, 1 << 31)
     }
     /// `GStateDepth()`.
     pub fn gstate_depth(&self) -> i64 {
@@ -305,6 +314,7 @@ impl Limits {
             max_render_font_bytes: self.render_font_bytes(),
             max_path_points: self.path_points(),
             max_fill_work: self.fill_work(),
+            max_raster_work: self.raster_work(),
             max_gstate_depth: self.gstate_depth(),
             max_form_depth: self.form_depth(),
             max_form_invocations: self.form_invocations(),
@@ -433,6 +443,7 @@ mod tests {
         assert_eq!(l.render_font_bytes(), 16 << 20);
         assert_eq!(l.path_points(), 1 << 21);
         assert_eq!(l.fill_work(), 1 << 28);
+        assert_eq!(l.raster_work(), 1 << 31);
         assert_eq!(l.gstate_depth(), 1024);
         assert_eq!(l.form_depth(), 8);
         assert_eq!(l.form_invocations(), 4096);

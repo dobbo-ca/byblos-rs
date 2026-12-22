@@ -49,7 +49,7 @@ pub mod textfont;
 pub mod write;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use catalog::CatalogInfo;
 pub use deterministic::{PINNED_DATE, pin_date, write_deterministic};

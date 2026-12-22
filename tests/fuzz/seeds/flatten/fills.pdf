@@ -1,0 +1,41 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate 90 /Resources << /ExtGState << /G0 << /ca 1 /BM /Normal >> >> /ColorSpace << /C0 [/DeviceCMYK] >> /XObject << /F0 5 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 328 >>
+stream
+/G0 gs 0.5 g 72 72 200 100 re f
+1 0 0 rg 72 500.3 400 0 re f
+q 100 200 m 500 200 l 300 600 l h W n 0 0 612 792 re f Q
+q 50 50 500 0.1 re W n 0 0 612 792 re f Q
+/C0 cs 0 1 1 0 scn 300 300 m 350 400 450 400 500 300 c h f*
+0 0 0 1 k q 2 0 0 2 100 650 cm /F0 Do Q
+/Span << /ActualText (x) >> BDC 10 10 30 30 re 15 15 20 20 re f* EMC
+endstream
+endobj
+5 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 35 20] /Matrix [1 0 0 1 5 5] /Length 40 >>
+stream
+0 0 10 10 re f 20 0 m 40 0 l 30 20 l h f
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000336 00000 n 
+0000000715 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+875
+%%EOF

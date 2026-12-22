@@ -46,6 +46,7 @@ returns `Error::Limit` with the name in the last column.
 | `max_stream_total_bytes` | 0 (off) | encoded streams per parse | from pdf-rs |
 | `max_raster_side`; `max_raster_pixels` | 20 000; 1 << 26 | canvas side; canvas pixels | `raster-side`; `raster-pixels` |
 | `max_path_points`; `max_fill_work` | 1 << 21; 1 << 28 | path points; active edges per row, summed | `path-points`; `fill-work` |
+| `max_raster_work` | 1 << 31 | work of one `Document::flatten_page` | `raster-work`, as `Error::Unrenderable` |
 | `max_gstate_depth`; `max_form_depth`; `max_form_invocations` | 1024; 8; 4096 | `q` nesting; Form nesting; Form invocations per walk | `q-depth`; `form-depth`; `form-invocations` |
 | `max_operands`, `max_text_shows`, `max_paints` | 8192; 1 << 16; 1 << 18 | entries | none (walk stops recording) |
 | `max_alloc`; `max_threads` | 4 GiB; `available_parallelism` | bytes, peak of one call; threads, caller included | `Error::Alloc`; none |

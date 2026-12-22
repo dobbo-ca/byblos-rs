@@ -33,6 +33,8 @@ pub enum Kind {
 pub struct Token<'a> {
     pub kind: Kind,
     pub num: f64,
+    /// A [`Kind::Number`] whose text did not parse in full: `num` is a guess.
+    pub damaged: bool,
     pub text: Cow<'a, [u8]>,
     /// A string whose `text` is a slice of the source buffer, not a copy: it holds no bytes of
     /// its own.
@@ -260,10 +262,12 @@ impl<'a> Lexer<'a> {
             break;
         }
         let text = self.src.get(start..self.pos).unwrap_or_default();
-        let num = parse_float(text).unwrap_or_else(|| parse_prefix_float(text));
+        let parsed = parse_float(text);
+        let num = parsed.unwrap_or_else(|| parse_prefix_float(text));
         Token {
             kind: Kind::Number,
             num,
+            damaged: parsed.is_none(),
             ..Token::default()
         }
     }

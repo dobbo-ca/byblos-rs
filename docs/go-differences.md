@@ -120,6 +120,9 @@ difference below says otherwise.
   faces, not Go's Liberation, and so also draws Symbol and ZapfDingbats
   ([decisions/foxit-substitute-fonts.md](decisions/foxit-substitute-fonts.md)). Glyph shapes, and
   so the pixels, differ.
+- **`Document::flatten_page` has no Go counterpart.** It draws all of a page or returns
+  `Error::Unrenderable` with the reason; `render_page` keeps Go's skipping. The code is
+  `src/render/archival`, and `max_raster_work` is its cap.
 
 ## Not checked yet
 

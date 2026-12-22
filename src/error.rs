@@ -50,6 +50,10 @@ pub enum Error {
         class: String,
         source: Option<Box<Error>>,
     },
+    /// `Document::flatten_page` cannot draw all of page `page` (1-based), so it draws nothing.
+    /// `what` names the feature, the damage or the page cap that stopped it (`"stroke"`,
+    /// `"operand"`, `"raster-work"`). It has no Go counterpart.
+    Unrenderable { page: usize, what: &'static str },
     /// `ErrNotSingleRaster`: the page is not a single raster.
     NotSingleRaster,
     /// `ErrUnsupportedImageCodec`: the page raster uses a codec byblos cannot decode.
@@ -167,6 +171,7 @@ impl Error {
     /// * `limit/<name>`, `limit/alloc`, `oom`, `cancelled`
     /// * `not-implemented/<capability>`
     /// * `refused/<reason>`
+    /// * `unrenderable/<what>`, which the oracle does not know
     /// * `not-single-raster`, `unsupported-codec`, `mirrored-orientation`, `jbig2/unsupported`,
     ///   `unstampable-rune`, `password`
     /// * `error`: the untyped Go errors (`Malformed`, `CorruptProvenance`, `UnsupportedCodec`,
@@ -180,6 +185,7 @@ impl Error {
             Error::Cancelled => "cancelled".to_string(),
             Error::NotImplemented(n) => format!("not-implemented/{}", n.capability),
             Error::Refused { reason, .. } => format!("refused/{reason}"),
+            Error::Unrenderable { what, .. } => format!("unrenderable/{what}"),
             Error::NotSingleRaster => "not-single-raster".to_string(),
             Error::UnsupportedImageCodec => "unsupported-codec".to_string(),
             Error::MirroredOrientation => "mirrored-orientation".to_string(),
@@ -274,6 +280,9 @@ impl fmt::Display for Error {
                 Some(s) => write!(f, "{s}"),
                 None => write!(f, "byblos: page raster refused: {reason}"),
             },
+            Error::Unrenderable { page, what } => {
+                write!(f, "byblos: page {page} cannot be drawn completely: {what}")
+            }
             Error::NotSingleRaster => f.write_str("byblos: page is not a single raster"),
             Error::UnsupportedImageCodec => {
                 f.write_str("byblos: page raster uses an image codec byblos cannot decode")
@@ -446,6 +455,20 @@ mod tests {
             hand.to_string(),
             "byblos: page raster refused: vector-paint"
         );
+    }
+
+    #[test]
+    fn unrenderable_names_the_page_and_the_reason() {
+        let e = Error::Unrenderable {
+            page: 2,
+            what: "stroke",
+        };
+        assert_eq!(e.class(), "unrenderable/stroke");
+        assert_eq!(
+            e.to_string(),
+            "byblos: page 2 cannot be drawn completely: stroke"
+        );
+        assert!(!e.is_limit());
     }
 
     #[test]
