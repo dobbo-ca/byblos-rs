@@ -7,6 +7,7 @@
 
 use super::function::{Function, MAX_VALUES};
 use super::image::TRAILING_BYTES;
+use super::pattern::Pattern;
 use super::*;
 use crate::render::page::{cmyk_color, gray_color, rgb_color};
 use pdf::Bytes;
@@ -56,6 +57,8 @@ pub(super) enum Space {
     Indexed(Rc<Palette>),
     /// Separation or DeviceN.
     Tint(Rc<Tint>),
+    /// With the space of the colours of its uncoloured patterns.
+    Pattern(Option<Rc<Space>>),
 }
 
 pub(super) struct CalRgb {
@@ -103,6 +106,7 @@ impl Space {
             Space::Rgb | Space::CalRgb(_) | Space::Lab(_) => 3,
             Space::Cmyk | Space::CmykProfile => 4,
             Space::Tint(t) => t.transform.inputs(),
+            Space::Pattern(_) => 0,
         }
     }
 
@@ -159,6 +163,7 @@ impl Space {
                 t.transform.eval(v, out, meter)?;
                 return t.alternate.color(out, meter);
             }
+            Space::Pattern(_) => return refuse("pattern"),
         };
         Ok([r, g, b])
     }
@@ -231,6 +236,8 @@ fn to_rgb(white: [f64; 3], first: &Matrix3) -> Matrix3 {
 pub(super) struct Ink {
     pub(super) space: Space,
     pub(super) rgba: [u8; 4],
+    /// The pattern, in a Pattern space.
+    pub(super) pattern: Option<Rc<Pattern>>,
 }
 
 impl Ink {
@@ -239,12 +246,19 @@ impl Ink {
         Ink {
             space: Space::Gray,
             rgba: [0, 0, 0, 255],
+            pattern: None,
         }
     }
 
     /// The initial colour of `space` (ISO 32000-1 8.6.8).
     pub(super) fn initial(space: Space, meter: &mut Meter<'_>) -> Flow<Ink> {
         let mut v = [0.0; MAX_VALUES];
+        if let Space::Pattern(_) = space {
+            return Ok(Ink {
+                space,
+                ..Ink::black()
+            });
+        }
         match space {
             Space::Cmyk => v[3] = 1.0,
             Space::Tint(_) => v.fill(1.0),
@@ -270,6 +284,7 @@ impl Ink {
         Ok(Ink {
             space,
             rgba: [r, g, b, 255],
+            pattern: None,
         })
     }
 
@@ -277,6 +292,23 @@ impl Ink {
     pub(super) fn under(&self, alpha: u8) -> [u8; 4] {
         let [r, g, b, _] = self.rgba;
         [r, g, b, alpha]
+    }
+
+    /// The pattern, `None` in every other space. What a Pattern space starts with paints nothing
+    /// (ISO 32000-1 8.6.8), which not every viewer knows.
+    pub(super) fn pattern(&self) -> Flow<Option<&Rc<Pattern>>> {
+        match (&self.space, &self.pattern) {
+            (Space::Pattern(_), None) => refuse("pattern"),
+            (_, pattern) => Ok(pattern.as_ref()),
+        }
+    }
+
+    /// Whether overprint keeps something below a paint in it, as [`Space::overprints`].
+    pub(super) fn overprints(&self) -> bool {
+        match &self.pattern {
+            Some(pattern) => pattern.overprints(),
+            None => self.space.overprints(),
+        }
     }
 }
 
@@ -287,6 +319,8 @@ enum Within {
     Indexed,
     /// The alternate space of a Separation or DeviceN space.
     Tint,
+    /// The space of the colours of uncoloured patterns.
+    Pattern,
 }
 
 impl Raster<'_> {
@@ -316,14 +350,23 @@ impl Raster<'_> {
             return Ok(s);
         }
         if name == b"Pattern" {
-            return refuse("pattern");
+            return Ok(Space::Pattern(None));
         }
         let raw = self.resource(scope, b"ColorSpace", name)?;
-        self.space(&raw)
+        self.any_space(&raw)
+    }
+
+    /// The colour space that `raw` is or refers to. Pattern, which only a current colour can have,
+    /// is refused.
+    pub(super) fn space(&mut self, raw: &Object) -> Flow<Space> {
+        match self.any_space(raw)? {
+            Space::Pattern(_) => refuse("pattern"),
+            space => Ok(space),
+        }
     }
 
     /// The colour space that `raw` is or refers to.
-    pub(super) fn space(&mut self, raw: &Object) -> Flow<Space> {
+    fn any_space(&mut self, raw: &Object) -> Flow<Space> {
         let id = self.d.identify(raw);
         if let Some(space) = self.spaces.get(&id) {
             return Ok(space.clone());
@@ -337,7 +380,7 @@ impl Raster<'_> {
         Ok(space)
     }
 
-    /// No space is in one of its own kind, so this goes three deep.
+    /// No space is in one of its own kind, so this goes four deep.
     fn read_space(&mut self, raw: &Object, within: Within) -> Flow<Space> {
         let (o, _held) = self.resolve(raw)?;
         // A device space is a name, alone or as the only element of an array.
@@ -350,10 +393,17 @@ impl Raster<'_> {
             _ => return refuse("color-space"),
         };
         match (family, rest) {
+            (b"Pattern", []) if within == Within::Nothing => Ok(Space::Pattern(None)),
+            (b"Pattern", [base]) if within == Within::Nothing => {
+                let base = self.read_space(base, Within::Pattern)?;
+                Ok(Space::Pattern(Some(Rc::new(base))))
+            }
             (b"Pattern", _) => refuse("pattern"),
             (b"ICCBased", [profile]) => self.profile_space(profile),
             (b"CalGray" | b"CalRGB" | b"Lab", [dict]) => self.cie_space(family, dict, None),
-            (b"Indexed", [base, last, table]) if within == Within::Nothing => {
+            (b"Indexed", [base, last, table])
+                if matches!(within, Within::Nothing | Within::Pattern) =>
+            {
                 self.palette(base, last, table)
             }
             (b"Separation", [name, alternate, transform]) if within != Within::Tint => {

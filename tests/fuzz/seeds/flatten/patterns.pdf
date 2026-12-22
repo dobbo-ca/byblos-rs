@@ -1,0 +1,99 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /ColorSpace << /U [/Pattern /DeviceRGB] >> /ExtGState << /H << /ca 0.5 /CA 0.5 >> >> /Shading << /FN 5 0 R /AX 6 0 R /RA 7 0 R /TR 8 0 R /LA 9 0 R /CO 10 0 R /TE 11 0 R >> /Pattern << /TILE 12 0 R /SHAPE 13 0 R /TURN 14 0 R /ALONG << /PatternType 2 /Shading 6 0 R /Matrix [2 0 0 2 300 100] >> >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<<  /Length 472 >>
+stream
+q 1 0 0 1 20 620 cm /FN sh Q q 1 0 0 1 170 620 cm 0 0 144 144 re W n /AX sh Q q 1 0 0 1 320 620 cm /RA sh Q
+q 1 0 0 1 460 620 cm /TR sh Q q 1 0 0 1 20 460 cm /LA sh Q q 1 0 0 1 170 460 cm /CO sh Q q 0.9 0.2 -0.2 0.9 350 460 cm /H gs /TE sh Q
+/Pattern cs /TILE scn 20 300 200 140 re f /U cs 0 0.5 0.2 /SHAPE scn 240 300 m 400 300 l 320 440 l h f
+/Pattern CS /TURN SCN 30 w 440 320 120 100 re S /H gs /Pattern cs /ALONG scn 300 100 250 160 re f /TURN scn 20 100 200 160 re f
+endstream
+endobj
+5 0 obj
+<< /ShadingType 1 /ColorSpace /DeviceRGB /Function 15 0 R /Domain [0 1 0 1] /Matrix [120 0 0 120 12 12] /BBox [20 20 120 140] >>
+endobj
+6 0 obj
+<< /ShadingType 2 /ColorSpace /DeviceRGB /Function << /FunctionType 2 /Domain [0 1] /C0 [0.9 0.3 0.2] /C1 [0 0.4 0.8] /N 1 >> /Coords [30 30 114 72] /Extend [true true] /Background [1 1 0] >>
+endobj
+7 0 obj
+<< /ShadingType 3 /ColorSpace /DeviceRGB /Function << /FunctionType 2 /Domain [0 1] /C0 [0.9 0.3 0.2] /C1 [0 0.4 0.8] /N 1 >> /Coords [30 30 10 102 102 36] /Extend [true false] >>
+endobj
+8 0 obj
+<< /ShadingType 4 /ColorSpace /DeviceRGB /Function << /FunctionType 2 /Domain [0 1] /C0 [0.9 0.3 0.2] /C1 [0 0.4 0.8] /N 1 >> /BitsPerCoordinate 8 /BitsPerComponent 8 /BitsPerFlag 8 /Decode [0 255 0 255 0 1] /Filter /ASCIIHexDecode /Length 55 >>
+stream
+00 0c0c 00 00 840c 80 00 4884 ff 01 8484 40 02 780c c0>
+endstream
+endobj
+9 0 obj
+<< /ShadingType 5 /VerticesPerRow 3 /ColorSpace /DeviceRGB /Function << /FunctionType 2 /Domain [0 1] /C0 [0.9 0.3 0.2] /C1 [0 0.4 0.8] /N 1 >> /BitsPerCoordinate 8 /BitsPerComponent 8 /BitsPerFlag 8 /Decode [0 255 0 255 0 1] /Filter /ASCIIHexDecode /Length 48 >>
+stream
+0c0c 00 4818 80 840c ff 0c84 ff 4878 80 8484 00>
+endstream
+endobj
+10 0 obj
+<< /ShadingType 6 /ColorSpace /DeviceRGB /Function << /FunctionType 2 /Domain [0 1] /C0 [0.9 0.3 0.2] /C1 [0 0.4 0.8] /N 1 >> /BitsPerCoordinate 8 /BitsPerComponent 8 /BitsPerFlag 8 /Decode [0 255 0 255 0 1] /Filter /ASCIIHexDecode /Length 75 >>
+stream
+00 0c0c 1e32 0c5a 0c84 3278 5a8c 8484 785a 8a32 840c 5a18 3206 00 80 ff 80>
+endstream
+endobj
+11 0 obj
+<< /ShadingType 7 /ColorSpace /DeviceRGB /Function << /FunctionType 2 /Domain [0 1] /C0 [0.9 0.3 0.2] /C1 [0 0.4 0.8] /N 1 >> /BitsPerCoordinate 8 /BitsPerComponent 8 /BitsPerFlag 8 /Decode [0 255 0 255 0 1] /Filter /ASCIIHexDecode /Length 95 >>
+stream
+00 0c0c 1e32 0c5a 0c84 3278 5a8c 8484 785a 8a32 840c 5a18 3206 3232 325a 5a5a 5a32 00 80 ff 80>
+endstream
+endobj
+12 0 obj
+<< /PatternType 1 /TilingType 1 /PaintType 1 /BBox [0 0 20 20] /XStep 24 /YStep 22 /Resources << /Pattern << /IN 13 0 R >> /ColorSpace << /U [/Pattern /DeviceGray] >> >> /Length 62 >>
+stream
+0.9 0.3 0.2 rg 0 0 12 12 re f /U cs 0.3 /IN scn 8 8 12 12 re f
+endstream
+endobj
+13 0 obj
+<< /PatternType 1 /TilingType 1 /PaintType 2 /BBox [0 0 6 6] /XStep 6 /YStep -6 /Resources << >> /Length 12 >>
+stream
+1 1 4 3 re f
+endstream
+endobj
+14 0 obj
+<< /PatternType 1 /TilingType 1 /PaintType 1 /BBox [0 0 30 30] /XStep 20 /YStep 25 /Matrix [0.8 0.6 -0.6 0.8 3 0] /Resources << /ExtGState << /H << /ca 0.5 >> >> >> /Length 35 >>
+stream
+/H gs 0.2 0.6 0.9 rg 0 0 25 15 re f
+endstream
+endobj
+15 0 obj
+<< /FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1] /Length 56 >>
+stream
+{ 1 exch sub exch 1 exch sub dup 2 index mul 3 -1 roll }
+endstream
+endobj
+xref
+0 16
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000515 00000 n 
+0000001039 00000 n 
+0000001183 00000 n 
+0000001390 00000 n 
+0000001585 00000 n 
+0000001919 00000 n 
+0000002264 00000 n 
+0000002619 00000 n 
+0000002994 00000 n 
+0000003274 00000 n 
+0000003431 00000 n 
+0000003679 00000 n 
+trailer
+<< /Size 16 /Root 1 0 R >>
+startxref
+3841
+%%EOF

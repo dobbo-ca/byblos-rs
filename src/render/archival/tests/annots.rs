@@ -319,7 +319,7 @@ fn appearances_that_cannot_be_drawn_are_refused() {
         ("/BBox [0 0 0 9]", "", "annotation"),
         ("/BBox [0 0 9 9] /Matrix [1 0 0 0 0 0]", "", "annotation"),
         ("", "", "form"),
-        ("/BBox [0 0 9 9]", "/S sh", "shading"),
+        ("/BBox [0 0 9 9]", "/S sh", "resource"),
         ("/BBox [0 0 9 9]", "0 0 9", "content-end"),
         ("/BBox [0 0 9 9] /Filter /DCTDecode", "", "form"),
     ];

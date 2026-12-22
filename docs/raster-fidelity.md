@@ -51,3 +51,9 @@ The `group-*` fixtures paint a group at a half, isolated and not, and the `mask-
 through a soft mask of each kind. The luminosity of a mask is taken from the sRGB pixels also for
 CalGray and CalRGB mask groups, which ISO 32000-1 11.5.3 would compute from Y. This is a deliberate
 choice that matches common renderers.
+
+The `tiling-*` fixtures fill, stroke and show text with cells whose sides are whole pixels at 150
+dpi, and with one that is turned. The place of a tile is rounded to a whole pixel here, and other
+renderers scale the cell instead, so a cell of another size would compare two ways to round. The
+`shading-*` fixtures paint each type of shading once with `sh`, and one as a pattern. The colours of
+a mesh go through a function, and no shading starts or ends in white, so that its edges are ink.

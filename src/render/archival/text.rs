@@ -102,7 +102,7 @@ pub(super) struct TextObject {
 impl TextObject {
     /// Whether it holds glyphs that are not plain and knock each other out.
     pub(super) fn translucent(&self) -> bool {
-        self.brush.is_some_and(|b| b.stamp != 0)
+        self.brush.as_ref().is_some_and(|b| b.stamp != 0)
     }
 
     fn set(&mut self, m: Matrix) -> Flow<()> {
@@ -433,7 +433,7 @@ impl Raster<'_> {
                     return refuse("text-position");
                 }
                 let brush = self.text_brush(text, gs)?;
-                self.glyph(font, code, &text.matrix, gs, brush)?;
+                self.glyph(font, code, &text.matrix, gs, &brush)?;
             }
             let Some(width) = self.advance(font, code)? else {
                 if visible {
@@ -470,22 +470,29 @@ impl Raster<'_> {
     /// The brush for the next glyph of `text`. The glyphs of a text object do not mix with each
     /// other where they overlap (ISO 32000-1 9.3.8), so those of one colour are one paint.
     fn text_brush(&mut self, text: &mut TextObject, gs: &State) -> Flow<Brush> {
+        let ink = &gs.fill;
         if !gs.text_knockout {
-            return self.brush(&gs.fill, gs.fill_alpha, gs);
+            return self.brush(ink, gs.fill_alpha, gs);
         }
-        let rgba = gs.fill.under(gs.fill_alpha);
-        if let Some(last) = text.brush {
+        let pattern = ink.pattern()?.map(Rc::as_ptr);
+        if let Some(last) = &text.brush {
             let same_mask = text.mask.as_ref().map(Rc::as_ptr) == gs.mask.as_ref().map(Rc::as_ptr);
-            if last.rgba == rgba && last.blend == gs.blend && same_mask {
-                return Ok(last);
+            let same_ink = last.rgba == ink.under(gs.fill_alpha)
+                && last.source.as_ref().map(Source::pattern) == pattern;
+            if same_ink && last.blend == gs.blend && same_mask {
+                return Ok(last.clone());
             }
             // What was below the glyphs before is not kept.
-            if last.stamp != 0 || !gs.plain(gs.fill_alpha) {
+            if last.stamp != 0 {
                 return refuse("text-knockout");
             }
         }
-        let brush = self.brush(&gs.fill, gs.fill_alpha, gs)?;
-        text.brush = Some(brush);
+        let brush = self.brush(ink, gs.fill_alpha, gs)?;
+        // Nor is it known where those before are, which it would knock out.
+        if text.brush.is_some() && brush.stamp != 0 {
+            return refuse("text-knockout");
+        }
+        text.brush = Some(brush.clone());
         text.mask = gs.mask.clone();
         Ok(brush)
     }
@@ -497,7 +504,7 @@ impl Raster<'_> {
         code: u16,
         matrix: &Matrix,
         gs: &State,
-        brush: Brush,
+        brush: &Brush,
     ) -> Flow<()> {
         let program = self.program(font)?;
         let id = program.id(code);

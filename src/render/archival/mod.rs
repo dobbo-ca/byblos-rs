@@ -5,13 +5,13 @@
 //! silence: an early return without paint is only for what the PDF specification says is not
 //! visible, with a comment that says why.
 //!
-//! Supported so far: path fills and strokes, clip paths, every colour space but Pattern, images
-//! with their masks, Form XObjects, filled or invisible text in Type 1, TrueType and composite
-//! fonts, constant alpha, blend modes, transparency groups and soft masks, and the appearance
-//! streams of annotations. Other fonts, stroked text, shadings, patterns, knockout groups in which
-//! something is not opaque, and optional content are refused. CMYK is converted the naive way, an
-//! ICC profile is taken for the device space with as many components (`color` has the details), and
-//! colours are blended as RGB.
+//! Supported so far: path fills and strokes, clip paths, every colour space, tiling patterns and
+//! shadings, images with their masks, Form XObjects, filled or invisible text in Type 1, TrueType
+//! and composite fonts, constant alpha, blend modes, transparency groups and soft masks, and the
+//! appearance streams of annotations. Other fonts, stroked text, knockout groups in which something
+//! is not opaque, and optional content are refused. CMYK is converted the naive way, an ICC profile
+//! is taken for the device space with as many components (`color` has the details), and colours are
+//! blended as RGB.
 //!
 //! The entry point is [`Document::flatten_page`](crate::opendoc::Document::flatten_page).
 
@@ -21,7 +21,9 @@ mod color;
 mod function;
 mod group;
 mod image;
+mod pattern;
 mod scan;
+mod shading;
 mod stroke;
 mod text;
 
@@ -31,9 +33,10 @@ use crate::error::{Error, Result};
 use crate::image::Rgba;
 use crate::limits::{Limits, check, check_cancel};
 use crate::pdfdoc::{Dict, Doc, Object, StreamDict};
-use blend::Blend;
+use blend::{Blend, times};
 use color::{Ink, Space};
 use group::{Canvas, NOTHING, SoftMask};
+use pattern::Source;
 use pdf::{Held, Mem};
 use scan::{Clip, scan, snap};
 use std::collections::HashMap;
@@ -89,6 +92,11 @@ const DOCUMENT_CAPS: [&str; 4] = [
     "parsed-bytes",
     "file-stream-bytes",
     "total-decode-bytes",
+];
+
+/// The operators that set or paint a colour.
+const COLOR_OPERATORS: [&[u8]; 13] = [
+    b"g", b"G", b"rg", b"RG", b"k", b"K", b"cs", b"CS", b"sc", b"SC", b"scn", b"SCN", b"sh",
 ];
 
 /// Why drawing stopped.
@@ -147,10 +155,12 @@ impl Meter<'_> {
 }
 
 /// How a paint goes onto the canvas.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Brush {
     /// The colour, and its alpha.
     rgba: [u8; 4],
+    /// The colour of each pixel, in place of that of `rgba`, and an alpha that multiplies its.
+    source: Option<Source>,
     /// The number of the paint on the [`Canvas`]; 0 when it is plain ([`State::plain`]) and needs
     /// none.
     stamp: u32,
@@ -182,6 +192,11 @@ struct State {
     /// In a knockout group: a paint hides what the group painted below it, however little of the
     /// paint itself is to be seen.
     knockout: bool,
+    /// In the cell of a pattern, and not in an isolated group of it. The cell is drawn apart from
+    /// the page, so nothing in it can blend with what is below it (ISO 32000-1 11.6.7).
+    cell: bool,
+    /// In the cell of an uncoloured pattern, which names no colour.
+    uncolored: bool,
 }
 
 impl State {
@@ -239,6 +254,28 @@ fn finite(m: Matrix) -> Flow<Matrix> {
     } else {
         refuse("coordinate")
     }
+}
+
+/// The way back through `m`. One without an area has none.
+fn inverse(m: &Matrix) -> Flow<Matrix> {
+    let [a, b, c, d, e, f] = m.0;
+    let det = a * d - b * c;
+    // Not finite when `det` is 0.
+    let inverse = [d, -b, -c, a, c * f - d * e, b * e - a * f].map(|v| v / det);
+    finite(Matrix(inverse))
+}
+
+/// The two halves of the cubic `p` (de Casteljau, at t = 1/2).
+fn halves(p: [Point; 4]) -> [[Point; 4]; 2] {
+    let mid = |a: Point, b: Point| Point {
+        x: (a.x + b.x) / 2.0,
+        y: (a.y + b.y) / 2.0,
+    };
+    let [p0, c1, c2, p3] = p;
+    let (ab, bc, cd) = (mid(p0, c1), mid(c1, c2), mid(c2, p3));
+    let (abc, bcd) = (mid(ab, bc), mid(bc, cd));
+    let half = mid(abc, bcd);
+    [[p0, ab, abc, half], [half, bcd, cd, p3]]
 }
 
 /// Draws page `page` of `d` at `dpi`; see
@@ -308,6 +345,8 @@ fn draw(d: &mut Doc, page: usize, dpi: f64, cancel: &AtomicBool) -> Flow<Flat> {
         alpha_is_shape: false,
         text_knockout: true,
         knockout: false,
+        cell: false,
+        uncolored: false,
     };
     let mut r = Raster {
         d,
@@ -324,6 +363,7 @@ fn draw(d: &mut Doc, page: usize, dpi: f64, cancel: &AtomicBool) -> Flow<Flat> {
         bends: Vec::new(),
         canvas,
         forms: 0,
+        depth: 0,
         spaces: HashMap::new(),
         fonts: HashMap::new(),
         font_bytes: 0,
@@ -397,6 +437,8 @@ struct Raster<'a> {
     canvas: Canvas,
     /// Form XObjects drawn so far.
     forms: i64,
+    /// How deep the stream that is being drawn is in others.
+    depth: i64,
     /// The colour spaces used so far, by object number.
     spaces: HashMap<i64, Space>,
     spaces_held: Held,
@@ -414,6 +456,9 @@ impl Raster<'_> {
         // Reading the stream, and the copies of names and strings its tokens hold.
         self.meter.charge(src.len() as i64)?;
         let _tokens = self.mem.charge(src.len() as u64)?;
+        let outer_depth = std::mem::replace(&mut self.depth, depth);
+        // The space of a pattern is the one that the stream starts with (ISO 32000-1 8.7.2).
+        let start = gs.clone();
         let mut lexer = Lexer::new(src);
         let mut ops: Vec<Token<'_>> = Vec::new();
         let mut stack: Vec<State> = Vec::new();
@@ -447,12 +492,15 @@ impl Raster<'_> {
             }
 
             let op: &[u8] = &tok.text;
+            if gs.uncolored && COLOR_OPERATORS.contains(&op) {
+                return refuse("pattern-color");
+            }
             match op {
                 // Graphics state.
                 // Not in a text object (ISO 32000-1 figure 9): what the text matrix is after `Q`
                 // is not settled.
                 b"q" | b"Q" if text.is_some() => return refuse("text-object"),
-                b"f" | b"F" | b"f*" | b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*" | b"Do"
+                b"f" | b"F" | b"f*" | b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*" | b"Do" | b"sh"
                     if translucent =>
                 {
                     return refuse("text-knockout");
@@ -524,11 +572,11 @@ impl Raster<'_> {
                 }
                 b"sc" | b"scn" => {
                     let space = gs.fill.space.clone();
-                    gs.fill = Ink::of(space, &ops, &mut self.meter)?;
+                    gs.fill = self.ink(space, &ops, &start, scope)?;
                 }
                 b"SC" | b"SCN" => {
                     let space = gs.stroke.space.clone();
-                    gs.stroke = Ink::of(space, &ops, &mut self.meter)?;
+                    gs.stroke = self.ink(space, &ops, &start, scope)?;
                 }
 
                 // Path construction.
@@ -592,7 +640,7 @@ impl Raster<'_> {
                     path.reset(&mut self.points);
                     self.bends.clear();
                 }
-                b"sh" => return refuse("shading"),
+                b"sh" => self.shade(name(&ops)?, &gs, scope)?,
                 b"Do" => self.xobject(name(&ops)?, &gs, scope, depth)?,
 
                 // Text.
@@ -630,6 +678,7 @@ impl Raster<'_> {
         if !ops.is_empty() || !path.subs.is_empty() || text.is_some() {
             return refuse("content-end");
         }
+        self.depth = outer_depth;
         Ok(())
     }
 
@@ -672,16 +721,9 @@ impl Raster<'_> {
         if depth == 0 {
             return refuse("coordinate");
         }
-        // de Casteljau split at t = 1/2.
-        let mid = |a: Point, b: Point| Point {
-            x: (a.x + b.x) / 2.0,
-            y: (a.y + b.y) / 2.0,
-        };
-        let (ab, bc, cd) = (mid(p0, c1), mid(c1, c2), mid(c2, p3));
-        let (abc, bcd) = (mid(ab, bc), mid(bc, cd));
-        let half = mid(abc, bcd);
-        self.curve(path, [p0, ab, abc, half], depth - 1)?;
-        self.curve(path, [half, bcd, cd, p3], depth - 1)
+        let [first, second] = halves(p);
+        self.curve(path, first, depth - 1)?;
+        self.curve(path, second, depth - 1)
     }
 
     /// Adds the rectangle `[x, y, width, height]` to `path`.
@@ -700,34 +742,51 @@ impl Raster<'_> {
         let fills = !matches!(op, b"S" | b"s" | b"n");
         let strokes = !matches!(op, b"f" | b"F" | b"f*" | b"n");
         // The stroke replaces the fill below it, and neither mixes nor blends with it (ISO 32000-1
-        // 11.7.4.4). So it goes first, and the fill leaves out what it marked.
-        if fills && strokes && !gs.plain(gs.stroke_alpha) {
+        // 11.7.4.4). So one that is not plain goes first, and the fill leaves out what it marked.
+        let mut line = None;
+        if strokes {
             // An invisible one would erase the edge of the fill, which not every viewer does.
-            if gs.stroke_alpha == 0 {
+            if fills && gs.stroke_alpha == 0 {
                 return refuse("constant-alpha");
             }
-            let brush = self.brush(&gs.stroke, gs.stroke_alpha, gs)?;
-            self.stroke(path, gs, brush)?;
-            let rgba = gs.fill.under(gs.fill_alpha);
-            return self.fill(path, even_odd, gs, Brush { rgba, ..brush });
+            line = Some(self.brush(&gs.stroke, gs.stroke_alpha, gs)?);
+        }
+        if let Some(line) = line.as_ref().filter(|line| fills && line.stamp != 0) {
+            self.stroke(path, gs, line)?;
+            let brush = Brush {
+                rgba: gs.fill.under(gs.fill_alpha),
+                source: self.source(&gs.fill)?,
+                ..*line
+            };
+            return self.fill(path, even_odd, gs, &brush);
         }
         if fills {
             let brush = self.brush(&gs.fill, gs.fill_alpha, gs)?;
-            self.fill(path, even_odd, gs, brush)?;
+            self.fill(path, even_odd, gs, &brush)?;
         }
-        if strokes {
-            let brush = self.brush(&gs.stroke, gs.stroke_alpha, gs)?;
-            self.stroke(path, gs, brush)?;
+        if let Some(line) = line {
+            self.stroke(path, gs, &line)?;
         }
         Ok(())
     }
 
     /// The brush for one paint in `ink` under `alpha` and the blend mode and mask of `gs`.
     fn brush(&mut self, ink: &Ink, alpha: u8, gs: &State) -> Flow<Brush> {
-        let rgba = ink.under(alpha);
-        let (stamp, blend) = (0, gs.blend);
-        if gs.plain(alpha) {
-            return Ok(Brush { rgba, stamp, blend });
+        let source = self.source(ink)?;
+        self.brush_of(source, ink.under(alpha), gs)
+    }
+
+    /// As [`Raster::brush`], with the colours of `source` when there is one.
+    fn brush_of(&mut self, source: Option<Source>, rgba: [u8; 4], gs: &State) -> Flow<Brush> {
+        let partial = source.as_ref().is_some_and(Source::partial);
+        let mut brush = Brush {
+            rgba,
+            source,
+            stamp: 0,
+            blend: gs.blend,
+        };
+        if gs.plain(rgba[3]) && !partial {
+            return Ok(brush);
         }
         if gs.knockout {
             return refuse("knockout-group");
@@ -740,27 +799,28 @@ impl Raster<'_> {
             return refuse("raster-work");
         };
         self.last_stamp = stamp;
-        Ok(Brush { rgba, stamp, blend })
+        brush.stamp = stamp;
+        Ok(brush)
     }
 
     /// Paints the inside of `path`.
-    fn fill(&mut self, path: &Path, even_odd: bool, gs: &State, brush: Brush) -> Flow<()> {
+    fn fill(&mut self, path: &Path, even_odd: bool, gs: &State, brush: &Brush) -> Flow<()> {
         // Overprint keeps the inks below, which an RGB canvas has lost. Without inks it has no
         // effect.
-        if gs.overprint && gs.fill.space.overprints() {
+        if gs.overprint && gs.fill.overprints() {
             return refuse("overprint");
         }
         let (canvas, clip, mask) = (&mut self.canvas, &gs.clip, gs.mask.as_deref());
-        let (meter, mem) = (&mut self.meter, &self.mem);
-        scan(&path.subs, even_odd, clip, meter, mem, |y, x0, x1| {
-            paint(canvas, clip, mask, brush, y, x0, x1);
+        let (subs, meter, mem) = (&path.subs, &mut self.meter, &self.mem);
+        scan(subs, even_odd, clip, meter, mem, |meter, y, x0, x1| {
+            paint(canvas, clip, mask, brush, meter, (y, x0, x1))
         })
     }
 
     /// Paints the outline of `path`.
-    fn stroke(&mut self, path: &Path, gs: &State, brush: Brush) -> Flow<()> {
+    fn stroke(&mut self, path: &Path, gs: &State, brush: &Brush) -> Flow<()> {
         // As for a fill.
-        if gs.stroke_overprint && gs.stroke.space.overprints() {
+        if gs.stroke_overprint && gs.stroke.overprints() {
             return refuse("overprint");
         }
         let (canvas, clip, mask) = (&mut self.canvas, &gs.clip, gs.mask.as_deref());
@@ -770,8 +830,8 @@ impl Raster<'_> {
         stroke(subs, bends, &gs.pen, &gs.ctm, points, mem, |piece| {
             meter.charge(PIECE_WORK + PIECE_POINT_WORK * piece.pts.len() as i64)?;
             let piece = std::slice::from_ref(piece);
-            scan(piece, false, clip, meter, mem, |y, x0, x1| {
-                paint(canvas, clip, mask, brush, y, x0, x1);
+            scan(piece, false, clip, meter, mem, |meter, y, x0, x1| {
+                paint(canvas, clip, mask, brush, meter, (y, x0, x1))
             })
         })
     }
@@ -803,11 +863,16 @@ impl Raster<'_> {
         Ok((o, held))
     }
 
-    /// Applies the graphics state parameter dictionary `name`. The list of keys is closed: one
-    /// that is not known refuses.
+    /// Applies the graphics state parameter dictionary `name`.
     fn ext_gstate(&mut self, name: &[u8], gs: &mut State, scope: i64, depth: i64) -> Flow<()> {
         let raw = self.resource(scope, b"ExtGState", name)?;
-        let (Object::Dict(g), _held) = self.resolve(&raw)? else {
+        self.set_gstate(&raw, gs, scope, depth)
+    }
+
+    /// Applies the graphics state parameter dictionary `raw`. The list of keys is closed: one that
+    /// is not known refuses.
+    fn set_gstate(&mut self, raw: &Object, gs: &mut State, scope: i64, depth: i64) -> Flow<()> {
+        let (Object::Dict(g), _held) = self.resolve(raw)? else {
             return refuse("resource");
         };
         for key in g.0.keys() {
@@ -836,7 +901,12 @@ impl Raster<'_> {
                     let v = self.d.strict_bool(&g, key)?;
                     gs.text_knockout = v.unwrap_or(gs.text_knockout);
                 }
-                b"BM" => gs.blend = self.blend_entry(&g, gs.blend)?,
+                b"BM" => {
+                    gs.blend = self.blend_entry(&g, gs.blend)?;
+                    if gs.cell && gs.blend != Blend::Normal {
+                        return refuse("pattern-blend");
+                    }
+                }
                 b"TR" | b"TR2" => {
                     self.only_names(&g, key, &[b"Identity", b"Default"], "transfer-function")?;
                 }
@@ -986,11 +1056,7 @@ impl Raster<'_> {
         scope: i64,
         depth: i64,
     ) -> Flow<()> {
-        let max_depth = self.lim.form_depth().min(MAX_NATIVE_DEPTH);
-        check("form-depth", depth + 1, max_depth)?;
-        self.forms += 1;
-        check("form-invocations", self.forms, self.lim.form_invocations())?;
-
+        self.nest(depth)?;
         let (matrix, [x0, y0, x1, y1]) = self.form_box(&sd.dict)?;
         let bbox = [x0, y0, x1 - x0, y1 - y0];
         let mut gs = outer.clone();
@@ -1005,6 +1071,8 @@ impl Raster<'_> {
             own = (group.isolated || !plain).then_some(group.isolated);
             gs.start_group();
             gs.knockout |= group.knockout;
+            // An isolated group blends with nothing outside it, in a cell as on the page.
+            gs.cell &= !group.isolated;
         }
         gs.ctm = finite(matrix.mul(&gs.ctm))?;
         let mut path = Path::default();
@@ -1018,6 +1086,31 @@ impl Raster<'_> {
             _ => None,
         };
 
+        self.run_form(sd, id, gs, scope, depth)?;
+        if let Some(under) = under {
+            self.end_group(under, outer)?;
+        }
+        Ok(())
+    }
+
+    /// Counts a form or a pattern cell that a stream at `depth` draws.
+    fn nest(&mut self, depth: i64) -> Flow<()> {
+        let max_depth = self.lim.form_depth().min(MAX_NATIVE_DEPTH);
+        check("form-depth", depth + 1, max_depth)?;
+        self.forms += 1;
+        check("form-invocations", self.forms, self.lim.form_invocations())?;
+        Ok(())
+    }
+
+    /// Runs the content of `sd`, which is object `id`, with its resources. It starts with `gs`.
+    fn run_form(
+        &mut self,
+        sd: &StreamDict,
+        id: i64,
+        gs: State,
+        scope: i64,
+        depth: i64,
+    ) -> Flow<()> {
         // Charged while the scope holds the copy: many invocations can name one large dictionary.
         let (resources, _resources_held) = match sd.dict.find(b"Resources") {
             None | Some(Object::Null) => (None, None),
@@ -1044,9 +1137,6 @@ impl Raster<'_> {
         self.run(&content, gs, inner, depth + 1)?;
         self.bends = bends;
         self.d.scopes.truncate(scopes);
-        if let Some(under) = under {
-            self.end_group(under, outer)?;
-        }
         Ok(())
     }
 
@@ -1095,39 +1185,50 @@ fn paint(
     canvas: &mut Canvas,
     clip: &Clip,
     mask: Option<&SoftMask>,
-    brush: Brush,
-    y: i64,
-    x0: i64,
-    x1: i64,
-) {
+    brush: &Brush,
+    meter: &mut Meter<'_>,
+    (y, x0, x1): (i64, i64, i64),
+) -> Flow<()> {
     let Some(mut row) = canvas.row(y, x0, x1, mask) else {
-        return;
+        return Ok(());
     };
     let shown = clip.row(y, x0, x1);
-    let Brush { rgba, stamp, blend } = brush;
-    if stamp != 0 {
-        let [r, g, b, alpha] = rgba;
-        for i in 0..row.pixels.len() {
-            let Some(last) = row.stamps.get_mut(i) else {
-                return;
-            };
-            if *last != stamp && shown.is_none_or(|on| on.get(i) == Some(&true)) {
-                *last = stamp;
-                row.put(i, [r, g, b], alpha, blend);
-            }
-        }
-        return;
-    }
-    match shown {
-        None => row.pixels.fill(rgba),
-        Some(on) => {
-            for (p, on) in row.pixels.iter_mut().zip(on) {
-                if *on {
-                    *p = rgba;
+    let (rgba, stamp) = (brush.rgba, brush.stamp);
+    if stamp == 0 && brush.source.is_none() {
+        match shown {
+            None => row.pixels.fill(rgba),
+            Some(on) => {
+                for (p, on) in row.pixels.iter_mut().zip(on) {
+                    if *on {
+                        *p = rgba;
+                    }
                 }
             }
         }
+        return Ok(());
     }
+    for i in 0..row.pixels.len() {
+        let seen = shown.is_none_or(|on| on.get(i) == Some(&true));
+        if !seen || (stamp != 0 && row.stamps.get(i) == Some(&stamp)) {
+            continue;
+        }
+        let [mut r, mut g, mut b, mut alpha] = rgba;
+        if let Some(source) = &brush.source {
+            // Nothing is painted here, so the pixel is not marked either.
+            let Some(own) = source.at(x0 + i as i64, y, meter)? else {
+                continue;
+            };
+            [r, g, b, _] = own;
+            alpha = times(own[3], alpha);
+        }
+        if stamp != 0
+            && let Some(last) = row.stamps.get_mut(i)
+        {
+            *last = stamp;
+        }
+        row.put(i, [r, g, b], alpha, brush.blend);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

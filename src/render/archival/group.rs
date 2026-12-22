@@ -21,7 +21,7 @@ use crate::image::{Gray, Rect};
 pub(super) const NOTHING: [u8; 4] = [255, 255, 255, 0];
 
 /// The colour of [`NOTHING`].
-const PAPER: [u8; 3] = [255; 3];
+pub(super) const PAPER: [u8; 3] = [255; 3];
 
 /// What paints go onto: the page, a transparency group or the group of a soft mask.
 pub(super) struct Canvas {
@@ -150,7 +150,7 @@ impl SoftMask {
 
 impl Raster<'_> {
     /// A canvas for what `clip`, which is not empty, shows.
-    fn new_canvas(&mut self, clip: &Clip, pixel: [u8; 4]) -> Flow<Canvas> {
+    pub(super) fn new_canvas(&mut self, clip: &Clip, pixel: [u8; 4]) -> Flow<Canvas> {
         let bounds = clip.bounds();
         let (x0, y0, x1, y1) = bounds;
         // Clearing is far cheaper than painting.
@@ -273,6 +273,8 @@ impl Raster<'_> {
         let mut inner = gs.clone();
         inner.start_group();
         inner.knockout = false;
+        inner.cell = false;
+        inner.uncolored = false;
         let id = self.d.identify(raw);
         self.form(&form, id, &inner, scope, depth)?;
         let canvas = std::mem::replace(&mut self.canvas, page);

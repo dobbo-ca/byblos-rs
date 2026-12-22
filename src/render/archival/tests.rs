@@ -10,6 +10,8 @@ mod annots;
 mod colors;
 mod groups;
 mod images;
+mod patterns;
+mod shadings;
 
 const BLACK: [u8; 3] = [0, 0, 0];
 const WHITE: [u8; 3] = [255, 255, 255];
@@ -304,7 +306,7 @@ const OPERATORS: [(&str, &str); 73] = [
     ("0 sc", ""),
     ("0 SCN", ""),
     ("0 scn", ""),
-    ("/S sh", "shading"),
+    ("/S sh", ""),
     ("BT T* ET", ""),
     ("0 Tc", ""),
     ("BT 0 0 Td ET", ""),
@@ -330,7 +332,9 @@ const OPERATORS: [(&str, &str); 73] = [
 #[test]
 fn every_operator_is_drawn_or_refused() {
     let page = "/Resources << /XObject << /F 5 0 R >> /ExtGState << /GS << >> >> \
-                /Font << /F << /Subtype /Type1 /BaseFont /Helvetica >> >> >>";
+                /Font << /F << /Subtype /Type1 /BaseFont /Helvetica >> >> \
+                /Shading << /S << /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 9 0] \
+                /Function << /FunctionType 2 /Domain [0 1] /N 1 >> >> >> >>";
     let form = [stream_obj("/Subtype /Form /BBox [0 0 9 9]", b"")];
     for (content, what) in OPERATORS {
         let got = try_flat(page, content, &form);
@@ -413,11 +417,12 @@ fn damaged_content_is_refused() {
 fn unsupported_and_missing_resources_are_refused() {
     let cases = [
         (
-            "/ColorSpace << /X [/Pattern /DeviceRGB] >>",
+            "/ColorSpace << /X [/Pattern /Pattern] >>",
             "/X cs",
             "pattern",
         ),
-        ("", "/Pattern cs /P scn", "pattern"),
+        ("", "/Pattern cs /P scn", "resource"),
+        ("", "/Pattern cs 0 0 9 9 re f", "pattern"),
         (
             "/ColorSpace << /X [/Indexed /DeviceRGB 1 <000000>] >>",
             "/X cs",
@@ -520,7 +525,7 @@ fn xobjects_that_cannot_be_drawn_are_refused() {
             "",
             "form",
         ),
-        ("/Subtype /Form /BBox [0 0 9 9]", "/S sh", "shading"),
+        ("/Subtype /Form /BBox [0 0 9 9]", "/S sh", "resource"),
         ("/Subtype /Form /BBox [0 0 9 9]", "/F Do", "form-depth"),
     ];
     for (dict, content, what) in cases {

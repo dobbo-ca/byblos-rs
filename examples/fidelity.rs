@@ -270,6 +270,39 @@ const FIXTURES: &[(&str, &str)] = &[
     ),
     ("mask-transfer", "/TURNED gs 0 0.4 0.8 rg 0 0 144 144 re f"),
     ("mask-alpha", "/ALPHA gs q 120 0 0 120 12 12 cm /RGB Do Q"),
+    // The patterns and the shadings are those of `patterns`. The sides of a cell are whole pixels.
+    (
+        "tiling-coloured",
+        "/Pattern cs /TILES scn 12 12 120 120 re f",
+    ),
+    (
+        "tiling-uncoloured",
+        "/DYED cs 0 0.4 0.8 /SHAPE scn 12 12 120 120 re f",
+    ),
+    (
+        "tiling-turned",
+        "/Pattern cs /TURNED scn 12 12 120 120 re f",
+    ),
+    (
+        "tiling-stroke",
+        "/Pattern CS /TILES SCN 40 w 32 32 80 80 re S",
+    ),
+    (
+        "tiling-text",
+        "/Pattern cs /TILES scn BT /SANS 84 Tf 12 42 Td (AB) Tj ET",
+    ),
+    (
+        "shading-pattern",
+        "/Pattern cs /ALONG scn 72 72 m 132 72 l 72 132 l 12 72 l 72 12 l h f",
+    ),
+    ("shading-function", "/PLANE sh"),
+    ("shading-axial", "/AXIAL sh"),
+    ("shading-radial", "/DISC sh"),
+    ("shading-cone", "/CONE sh"),
+    ("shading-triangles", "/TRIANGLE sh"),
+    ("shading-lattice", "/LATTICE sh"),
+    ("shading-coons", "/COONS sh"),
+    ("shading-tensor", "/TENSOR sh"),
     ("annot-fitted", "0.5 g 10 10 30 30 re f"),
     ("annot-turned", "0.5 g 10 10 60 30 re f"),
     ("annot-states", "0.5 g 64 64 16 16 re f"),
@@ -792,7 +825,8 @@ fn color_spaces(first: usize) -> (String, [String; 2]) {
     // The gammas and primaries of the calibrated spaces are close to those of sRGB, because not
     // every renderer looks at them.
     let spaces = format!(
-        "/TINT {TINT} /LAB {LAB} /RAMP [/Separation /Spot /DeviceRGB {first} 0 R] \
+        "/DYED [/Pattern /DeviceRGB] /TINT {TINT} /LAB {LAB} \
+         /RAMP [/Separation /Spot /DeviceRGB {first} 0 R] \
          /MIX [/DeviceN [/A /B] /DeviceRGB {mix} 0 R] \
          /PARTS [/Separation /Spot /DeviceGray << /FunctionType 3 /Domain [0 1] /Functions \
          [<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0.5] /N 1 >> \
@@ -814,6 +848,82 @@ fn color_spaces(first: usize) -> (String, [String; 2]) {
         "{ 1 exch sub exch 1 exch sub dup 2 index mul 3 -1 roll }",
     );
     (spaces, [ramp, mix])
+}
+
+/// The shadings and the patterns every fixture can use: the entries of their resources, and their
+/// objects from number `first`. Object `mix` is a function of two inputs.
+fn patterns(first: usize, mix: usize) -> (String, String, Vec<String>) {
+    const WAY: &str = "/ColorSpace /DeviceRGB /Function << /FunctionType 2 /Domain [0 1] \
+                       /C0 [0.9 0.3 0.2] /C1 [0 0.4 0.8] /N 1 >>";
+    const MESH: &str = "/BitsPerCoordinate 8 /BitsPerComponent 8 /BitsPerFlag 8 \
+                        /Decode [0 255 0 255 0 1] /Filter /ASCIIHexDecode";
+    // Two squares, with the paper between them.
+    const TILE: &str = "0.9 0.3 0.2 rg 0 0 12 12 re f 0.2 0.6 0.9 rg 12 12 12 12 re f";
+    // A flag, and the sides of a patch, which bend a little.
+    const SIDES: &str = "00 0c0c 1e32 0c5a 0c84 3278 5a8c 8484 785a 8a32 840c 5a18 3206";
+    let plain = |entries: &str| format!("<< {WAY} {entries} >>");
+    let mesh = |entries: &str, data: &str| {
+        let dict = format!("{WAY} {MESH} {entries}");
+        stream(&dict, data)
+    };
+    let cell = |entries: &str, content: &str| {
+        let dict = format!(
+            "/PatternType 1 /TilingType 1 /BBox [0 0 24 24] /XStep 24 /YStep 24 \
+             /Resources << >> {entries}"
+        );
+        stream(&dict, content)
+    };
+    let plane = format!(
+        "<< /ShadingType 1 /ColorSpace /DeviceRGB /Function {mix} 0 R \
+         /Domain [0.2 1 0.2 1] /Matrix [150 0 0 150 -18 -18] >>"
+    );
+    let axial = plain("/ShadingType 2 /Coords [30 30 114 72] /Extend [true true]");
+    let disc = plain("/ShadingType 3 /Coords [60 60 12 72 72 54] /Extend [true false]");
+    let cone = plain("/ShadingType 3 /Coords [30 30 10 102 102 36]");
+    let triangle = mesh("/ShadingType 4", "00 0c0c 00 00 840c 80 00 4884 ff>");
+    let lattice = mesh(
+        "/ShadingType 5 /VerticesPerRow 3",
+        "0c0c 00 4818 80 840c ff 0c84 ff 4878 80 8484 00>",
+    );
+    let coons = mesh("/ShadingType 6", &format!("{SIDES} 00 80 ff 80>"));
+    let tensor = mesh(
+        "/ShadingType 7",
+        &format!("{SIDES} 3232 325a 5a5a 5a32 00 80 ff 80>"),
+    );
+    let shadings = [
+        ("AXIAL", axial),
+        ("PLANE", plane),
+        ("DISC", disc),
+        ("CONE", cone),
+        ("TRIANGLE", triangle),
+        ("LATTICE", lattice),
+        ("COONS", coons),
+        ("TENSOR", tensor),
+    ];
+    let turned = "/PaintType 1 /Matrix [0.866 0.5 -0.5 0.866 0 0]";
+    let patterns = [
+        ("TILES", cell("/PaintType 1", TILE)),
+        ("TURNED", cell(turned, TILE)),
+        ("SHAPE", cell("/PaintType 2", "4 4 16 16 re f")),
+        // Of /AXIAL.
+        (
+            "ALONG",
+            format!("<< /PatternType 2 /Shading {first} 0 R >>"),
+        ),
+    ];
+
+    let mut objects = Vec::new();
+    let mut shading_names = String::new();
+    for (name, object) in shadings {
+        shading_names += &format!(" /{name} {} 0 R", first + objects.len());
+        objects.push(object);
+    }
+    let mut pattern_names = String::new();
+    for (name, object) in patterns {
+        pattern_names += &format!(" /{name} {} 0 R", first + objects.len());
+        objects.push(object);
+    }
+    (shading_names, pattern_names, objects)
 }
 
 /// The graphics states every fixture can use: a half, each blend mode by its name and the soft
@@ -975,7 +1085,8 @@ fn images() -> Vec<(&'static str, String)> {
 }
 
 /// A one page document with `content`, the annotations `annots`, the form `/F0`, the images of
-/// `images`, the fonts of `fonts` and `composite_fonts` and the spaces of `color_spaces`.
+/// `images`, the fonts of `fonts` and `composite_fonts`, the spaces of `color_spaces` and the
+/// shadings and patterns of `patterns`.
 fn pdf(content: &str, annots: &str) -> Vec<u8> {
     let form = "/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Matrix [1 0 0 1 10 10]";
     let images = images();
@@ -1009,7 +1120,9 @@ fn pdf(content: &str, annots: &str) -> Vec<u8> {
     let (names, composite) = composite_fonts(6 + images.len() + font_objects.len());
     font_names += &names;
     font_objects.extend(composite);
-    let (spaces, functions) = color_spaces(6 + images.len() + font_objects.len());
+    let first = 6 + images.len() + font_objects.len();
+    let (spaces, functions) = color_spaces(first);
+    let (shadings, tilings, pattern_objects) = patterns(first + functions.len(), first + 1);
     let steps = images.iter().position(|(name, _)| *name == "STEPS");
     let states = graphics_states(6 + steps.expect("the group of the masks"));
     let mut objects = vec![
@@ -1018,7 +1131,8 @@ fn pdf(content: &str, annots: &str) -> Vec<u8> {
         format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {SIDE} {SIDE}] /Annots [{annots}] \
              /Resources << /XObject << {resources} >> /Font << {font_names} >> \
-             /ExtGState << {states} >> /ColorSpace << {spaces} >> >> \
+             /ExtGState << {states} >> /ColorSpace << {spaces} >> \
+             /Shading << {shadings} >> /Pattern << {tilings} >> >> \
              /Contents 4 0 R >>"
         ),
         stream("", content),
@@ -1027,6 +1141,7 @@ fn pdf(content: &str, annots: &str) -> Vec<u8> {
     objects.extend(images.into_iter().map(|(_, object)| object));
     objects.extend(font_objects);
     objects.extend(functions);
+    objects.extend(pattern_objects);
     let mut out = "%PDF-1.7\n".to_string();
     let mut xref = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
     for (i, object) in objects.iter().enumerate() {

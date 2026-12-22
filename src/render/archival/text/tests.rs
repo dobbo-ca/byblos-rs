@@ -82,6 +82,7 @@ fn read<T>(
         bends: Vec::new(),
         canvas,
         forms: 0,
+        depth: 0,
         spaces: HashMap::new(),
         fonts: HashMap::new(),
         font_bytes: 0,
