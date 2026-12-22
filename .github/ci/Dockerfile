@@ -56,7 +56,7 @@ RUN --mount=type=cache,id=byblos-target,target=/src/target \
 # Go parity: the Go oracle (tests/parity/go, vendored, no token) writes the inputs and runs every
 # operation; the Rust example runs the same inputs; the two output trees must be equal for the
 # operations listed in tests/parity/ops.txt. The Go side is vendored under tests/parity/go (upstream
-# byblos at 086b88b, pdf-go and the public modules it builds with, all through `replace`
+# byblos at v0.12.0, jbig2-go, pdf-go and the public modules it builds with, all through `replace`
 # directives), so the build needs no network and no token. build.sh applies the determinism patches
 # to a copy of upstream, which stays verbatim in the repository.
 # It copies tests/parity/go only, so BuildKit reuses the oracle until a file there changes.

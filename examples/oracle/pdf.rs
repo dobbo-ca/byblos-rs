@@ -1,15 +1,17 @@
 //! The `pdf` operations of the parity oracle (docs/parity.md, "Operations"): `inspect`,
-//! `extract`, `record`, `render`, `optimize*`, `stamp`, `replace`, `edit`, `provenance-write` and
-//! `provenance-read` on `.pdf` inputs. Mirrors the PDF operations of the Go oracle's `ops.go`.
+//! `opendoc`, `extract`, `record`, `render`, `optimize*`, `stamp`, `replace`, `edit`,
+//! `provenance-write` and `provenance-read` on `.pdf` inputs. Mirrors the PDF operations of the Go
+//! oracle's `ops.go`.
 
 use crate::common::{Dw, Op, base_lim, emit, ext_of, image_dump, raw, tight_lim};
 use ::pdf::GoTime;
 use byblos::editpages::{PageSource, StraightenSpec, build_from_pages};
 use byblos::encoded::{ColorSpace, EncodedImage};
-use byblos::extract::extract_page_raster;
+use byblos::extract::{PageRaster, extract_page_raster};
 use byblos::go::json::Time;
 use byblos::image::{Image, Rect};
 use byblos::inspect::{DocumentInfo, inspect};
+use byblos::opendoc::open_document;
 use byblos::optimize::{OptimizeOptions, optimize};
 use byblos::provenance::{
     PageGeometry, PageProvenance, PageStraighten, Provenance, VERSION, capabilities,
@@ -23,6 +25,7 @@ use byblos::{Error, Limits};
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 /// `extract` runs the first `MAX_PAGES` pages (Go's `maxPages`).
@@ -95,6 +98,55 @@ fn page_count(data: &[u8], base: &Limits, cancel: &AtomicBool) -> Option<usize> 
     inspect(data, base, cancel).ok().map(|di| di.pages.len())
 }
 
+/// `writeRaster`: one page section of `extract` and `opendoc`: `err <class>`, or the raster.
+fn write_raster(b: &mut Vec<u8>, res: &std::thread::Result<Result<PageRaster, Error>>) {
+    let pr = match res {
+        Err(_) => {
+            b.extend_from_slice(b"err go-panic\n");
+            return;
+        }
+        Ok(Err(e)) => {
+            b.extend_from_slice(format!("err {}\n", e.class()).as_bytes());
+            return;
+        }
+        Ok(Ok(pr)) => pr,
+    };
+    let mut d = Dw::default();
+    rect(&mut d, "bounds", &pr.bounds);
+    rect(&mut d, "page", &pr.page);
+    match &pr.raster_quad {
+        None => d.nil("raster_quad"),
+        Some(q) => d.fs("raster_quad", q),
+    }
+    d.i("obj_nr", pr.obj_nr);
+    d.i("dropped_annots", pr.dropped_annots);
+    d.b2("bitonal", pr.bitonal);
+    d.b2("covers_page", pr.covers_page());
+    b.extend_from_slice(&d.b);
+    b.extend_from_slice(b"image\n");
+    b.extend_from_slice(&image_dump(&pr.image));
+    b.push(b'\n');
+}
+
+/// `opOpenDocument`: one parse, then the page count, `info` and the rasters of the first
+/// `MAX_PAGES` pages, all from that `Document`.
+fn op_open_document(data: &[u8], lim: &Limits, cancel: &AtomicBool) -> Op {
+    let mut doc = open_document(Arc::new(data.to_vec()), lim, cancel)?;
+    let n = doc.page_count();
+    let mut b = format!("page_count={n}\n== info\n").into_bytes();
+    match catch_unwind(AssertUnwindSafe(|| doc.info(cancel))) {
+        Err(_) => b.extend_from_slice(b"err go-panic\n"),
+        Ok(Err(e)) => b.extend_from_slice(format!("err {}\n", e.class()).as_bytes()),
+        Ok(Ok(di)) => b.extend_from_slice(&dump_document(&di)),
+    }
+    for p in 1..=n.min(MAX_PAGES) {
+        b.extend_from_slice(format!("== page {p}\n").as_bytes());
+        let res = catch_unwind(AssertUnwindSafe(|| doc.page_raster(p, cancel)));
+        write_raster(&mut b, &res);
+    }
+    Ok(Some(b))
+}
+
 /// `opExtract`: the first `MAX_PAGES` pages (page 1 when `inspect` fails), one section each, then
 /// the process-global counters (reset before the first page).
 fn op_extract(data: &[u8], lim: &Limits, base: &Limits, cancel: &AtomicBool) -> Op {
@@ -110,32 +162,7 @@ fn op_extract(data: &[u8], lim: &Limits, base: &Limits, cancel: &AtomicBool) -> 
         let res = catch_unwind(AssertUnwindSafe(|| {
             extract_page_raster(data, p, lim, cancel)
         }));
-        let pr = match res {
-            Err(_) => {
-                b.extend_from_slice(b"err go-panic\n");
-                continue;
-            }
-            Ok(Err(e)) => {
-                b.extend_from_slice(format!("err {}\n", e.class()).as_bytes());
-                continue;
-            }
-            Ok(Ok(pr)) => pr,
-        };
-        let mut d = Dw::default();
-        rect(&mut d, "bounds", &pr.bounds);
-        rect(&mut d, "page", &pr.page);
-        match &pr.raster_quad {
-            None => d.nil("raster_quad"),
-            Some(q) => d.fs("raster_quad", q),
-        }
-        d.i("obj_nr", pr.obj_nr);
-        d.i("dropped_annots", pr.dropped_annots);
-        d.b2("bitonal", pr.bitonal);
-        d.b2("covers_page", pr.covers_page());
-        b.extend_from_slice(&d.b);
-        b.extend_from_slice(b"image\n");
-        b.extend_from_slice(&image_dump(&pr.image));
-        b.push(b'\n');
+        write_raster(&mut b, &res);
     }
     let st = extract_stats();
     b.extend_from_slice(b"== stats\n");
@@ -392,6 +419,11 @@ pub fn run(name: &str, data: &[u8], threads: usize, out: &Path) -> std::io::Resu
         emit(out, name, &format!("inspect{sfx}"), || {
             Ok(Some(dump_document(&inspect(data, &lim, &cancel)?)))
         })?;
+        if sfx.is_empty() {
+            emit(out, name, "opendoc", || {
+                op_open_document(data, &lim, &cancel)
+            })?;
+        }
         emit(out, name, &format!("extract{sfx}"), || {
             op_extract(data, &lim, &base, &cancel)
         })?;

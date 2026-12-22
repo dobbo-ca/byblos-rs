@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/dobbo-ca/byblos"
+	jbig2 "github.com/dobbo-ca/jbig2-go"
 	"github.com/dobbo-ca/pdf-go/pkg/filter"
 	"github.com/dobbo-ca/pdf-go/pkg/pdfcpu"
 	"github.com/dobbo-ca/pdf-go/pkg/pdfcpu/model"
@@ -42,7 +43,7 @@ func errClass(err error) string {
 		return "not-implemented/" + ne.Capability
 	case errors.Is(err, byblos.ErrMirroredOrientation):
 		return "mirrored-orientation"
-	case errors.Is(err, byblos.ErrUnsupportedJBIG2Feature):
+	case errors.Is(err, jbig2.ErrUnsupportedFeature):
 		return "jbig2/unsupported"
 	case errors.Is(err, byblos.ErrUnstampableRune):
 		return "unstampable-rune"

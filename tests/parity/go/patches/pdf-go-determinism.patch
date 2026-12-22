@@ -121,7 +121,7 @@
  
 --- a/pkg/pdfcpu/model/xreftable.go
 +++ b/pkg/pdfcpu/model/xreftable.go
-@@ -712,11 +712,11 @@
+@@ -714,11 +714,11 @@
  	restore := &deleteObjectDictRestore{dict: dict, value: value, found: found}
  	d.restores = append(d.restores, restore)
  	d.stack = append(d.stack, deleteObjectFrame{restore: restore})
@@ -135,7 +135,7 @@
  	}
  	if found {
  		d.stack = append(d.stack, deleteObjectFrame{object: value})
-@@ -1731,7 +1731,8 @@
+@@ -1733,7 +1733,8 @@
  	}
  
  	// Iterate over internal name tree rep.

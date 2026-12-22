@@ -77,11 +77,11 @@ func benchClasses() []benchClass {
 				if err != nil {
 					return nil, err
 				}
-				return func() error { _, err := byblos.EncodeJBIG2Generic(m); return err }, nil
+				return func() error { _, err := encodeJBIG2(m); return err }, nil
 			}},
 		{"jbig2-decode", func(name, kind string) bool { return kind == "jb2" && hasPrefix(name, "fx-jbig2-") },
 			func(in *input) (func() error, error) {
-				return func() error { _, err := byblos.DecodeJBIG2Generic(in.data); return err }, nil
+				return func() error { _, err := decodeJBIG2(in.data, nil); return err }, nil
 			}},
 		{"downsample", isImage, onImage(func(img image.Image) error {
 			for _, bpc := range []int{8, 1} {

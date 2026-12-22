@@ -1,12 +1,12 @@
 # Parity with byblos (Go)
 
-The parity job runs byblos at 086b88b (a vendored snapshot plus two determinism patches) and
+The parity job runs byblos v0.12.0 (a vendored snapshot plus the patches of `go/patches/`) and
 byblos-rs on the same inputs, and compares the output files of the operations that Rust has
 ported. This page is the spec of the Go side: `examples/oracle` (Rust) writes the same files.
 
 ```
-tests/parity/go/upstream/   byblos non-test sources at 086b88b: the root package and
-                            internal/{content,corpus,dct,glyphless,jbig2,limits,linearize,
+tests/parity/go/upstream/   byblos non-test sources at v0.12.0 (bf38197): the root package and
+                            internal/{content,corpus,dct,glyphless,limits,linearize,
                             pdfbuild,pdfdoc,render}, go.mod, go.sum, LICENSE, NOTICE. Verbatim,
                             except that render/fonts is not vendored (see Substitute fonts)
 tests/parity/go/deps/       vendored modules, each with its licence (see Vendoring)
@@ -42,13 +42,14 @@ and `replace`s it with a directory:
 | Module | Directory | Source |
 |---|---|---|
 | `github.com/dobbo-ca/byblos` | `upstream/` | the snapshot (patched at build time) |
-| `github.com/dobbo-ca/pdf-go` v0.17.0 | `deps/pdf-go/` | pdf-rs `tests/parity/go/upstream` at `9bdaeb5`: the pdf-go 113d693 non-test sources with a trimmed `go.mod` (identical to the v0.17.0 module cache except `go.mod`) |
+| `github.com/dobbo-ca/pdf-go` v0.17.2 | `deps/pdf-go/` | pdf-rs `tests/parity/go/upstream` at `9bdaeb5` (the pdf-go 113d693 non-test sources with a trimmed `go.mod`, identical to v0.17.0), plus the non-test files that differ in v0.17.2 (9a5424d) |
+| `github.com/dobbo-ca/jbig2-go` v0.2.0 | `deps/jbig2-go/` | the tag (c1627eb): the non-test sources, LICENSE and a trimmed `go.mod` |
 | `github.com/dobbo-ca/jpeg-go` v0.7.0 | `deps/jpeg-go/` | module cache: `jpeg.go`, `internal/**` (including the amd64 and arm64 assembly), LICENSE, `go.mod`; no tests, `cmd`, bench, docs. Trimmed to the libjpeg-turbo-exact codec: the alternative IDCT and colour paths byblos never calls are removed (byblos calls only `Decode`) |
 | `golang.org/x/image` v0.47.0 | `deps/x-image/` | pdf-rs's (ccitt, riff, vp8, vp8l, webp) plus `draw`, `font` (font.go only), `font/sfnt`, `math/f64`, `math/fixed` from the module cache |
 | `github.com/hhrutter/tiff`, `x/text`, `x/crypto`, `uax29`, `go-runewidth`, `stringprep`, `yaml-v3` | `deps/<name>/` | pdf-rs's copies (the indirect modules of byblos's `go.mod`) |
 
 The oracle module is `github.com/dobbo-ca/byblos/oracle`, under the byblos path, because Go's
-`internal` rule is on the import path and the oracle imports `internal/{content,corpus,jbig2}`.
+`internal` rule is on the import path and the oracle imports `internal/{content,corpus,render}`.
 `go.mod` of each dep is trimmed to `module` and `go`, as in pdf-rs (no pruning graph to load).
 `build.sh` copies `upstream/`, `deps/` and `oracle/` to a temporary directory, applies the two
 patches there with `git apply -p1`, and runs
@@ -61,7 +62,7 @@ testdata, `cmd`, `tools`, `internal/{bench,sample,skew}` (no non-test importer i
 |---|---|---|
 | `timeNow` and `SetTimeNow(func() time.Time)` | `byblos-determinism.patch`, `provenance.go` | the clock behind `ProcessedAt` at `optimize.go:220`, `editpages.go:247` (`.UTC()` kept) and `provenance.go:478`. The `time` import of `optimize.go` and `editpages.go` goes. Three hunks of three files, plus the new `SetTimeNow` |
 | sorted copy order | `byblos-determinism.patch`, `internal/pdfdoc/buildpages.go` | `migration` copies a page dictionary (`:559`) and every nested dictionary (`copyDict`, `:796`) in Go map order, and the copy order assigns the output object numbers, so `BuildFromPages` (the `edit` op) wrote different bytes on each run. The patch copies in sorted key order; the Rust port does the same (`docs/go-differences.md`) |
-| `pdfcpu.TimeNow`, `pdfcpu.RandReader` and the map-order fixes (31 hunks of 8 files) | `pdf-go-determinism.patch` (pdf-rs's `determinism.patch`, copied) | sorted map loops, the clock and the random source of pdf-go; see pdf-rs `docs/parity.md` "Determinism" |
+| `pdfcpu.TimeNow`, `pdfcpu.RandReader` and the map-order fixes (31 hunks of 8 files) | `pdf-go-determinism.patch` (pdf-rs's `determinism.patch`, copied; two hunk offsets moved for v0.17.2) | sorted map loops, the clock and the random source of pdf-go; see pdf-rs `docs/parity.md` "Determinism" |
 
 The oracle sets `SetTimeNow` and `pdfcpu.TimeNow` to 2000-01-01T00:00:00Z (UTC, Unix 946684800),
 `pdfcpu.RandReader` to a reader that fills each request with byte `i mod 256` at position `i`
@@ -119,7 +120,8 @@ The inputs counted in Status include these 66 base inputs and their derived `mut
 ## Status
 
 Parity is not complete. At the last run: 47 ops enabled over 3323 inputs, 48513 compared outputs,
-and the diff is empty except the known-gap outputs (2 of the 2 listed differ).
+and the diff is empty except the known-gap outputs (2 of the 2 listed differ). That run was against
+byblos 086b88b, before `opendoc` and the move to v0.12.0.
 
 **Known gaps.** `tests/parity/known-gaps.txt` lists output file names (one per line) that may
 differ from Go until a dependency lands a fix. Each group is headed by its root cause and the
@@ -211,6 +213,7 @@ in `-tight`.
 | Input | Op | What it does and its `.out` |
 |---|---|---|
 | `.pdf` | `inspect`, `inspect-tight` | `InspectDocument(lim)`: struct `encrypted`, `has_signature`, `needs_rendering`, and `pages.<i>.{index, bounds, rotate, text_chars, images.<j>.{bounds, placement (6 floats), placement_deg, width, height, bitonal, colorspace, bpc, filter, obj_nr, substitutable, inline}, diagnostics.<j>.{severity ("warning"/"error"), message}}` |
+| | `opendoc` | `OpenDocument` once: `page_count=<n>`, then `== info` and the struct of `inspect` from `Info` (or `err <class>`), then for pages 1 to min(N, 8) a section as in `extract`, from `PageRaster`. A failed open is the `.err` file |
 | | `extract`, `extract-tight` | pages 1 to min(N, 8) (N from `InspectDocument` with base; page 1 when that fails). Sections `== page <n>`, then `err <class>`, or the struct `bounds`, `page`, `raster_quad` (`nil` or 8 floats), `obj_nr`, `dropped_annots`, `bitonal`, `covers_page`, then the line `image`, an Image, and an empty line. Last section `== stats`: `ExtractStats()` after `ResetExtractStats()` before page 1: `attempted`, `extracted`, `partial`, `diverted`, `failed`, `reasons` (sorted by name: `reasons.<i>.name`, `.count`) |
 | | `record`, `record-tight` | `RecordExtractionLimits`: a Provenance |
 | | `render`, `render-tight` | `RenderPageLimits(page 1, longEdgePx 400)`: an Image (`rgba`) |
@@ -234,10 +237,10 @@ in `-tight`.
 | | `downsample-bpc1` | the same with declared depth 1 (nearest neighbour): an Image |
 | | `quantize-png-2`, `-16`, `-256` | `QuantizePNG(img, n)`: bytes |
 | | `quantize-indexed-16` | `QuantizeIndexed(img, 16)`: an EncodedImage |
-| `.pbm` | `jbig2-encode` | P4 reader (the magic, width and height separated by white space and `#` comments, one white-space byte, exactly `stride*height` bytes, each side 1 to 16384; otherwise no file), `EncodeJBIG2Generic`: bytes |
-| | `jbig2-image` | `EncodeJBIG2Image`: an EncodedImage |
-| `.jb2` | `jbig2-decode` | `DecodeJBIG2Generic`: a Bitmap |
-| | `jbig2-decode-globals` | `jbig2.DecodeEmbeddedStreamWithGlobals(globals, data)` with the globals stream `fx-jbig2-symbol-globals.jb2` of the input directory; no file for that file itself or when it is absent. A `jbig2.ErrUnsupportedFeature` is class `jbig2/unsupported`. A Bitmap |
+| `.pbm` | `jbig2-encode` | P4 reader (the magic, width and height separated by white space and `#` comments, one white-space byte, exactly `stride*height` bytes, each side 1 to 16384; otherwise no file), jbig2-go `Encode`: bytes |
+| | `jbig2-image` | the same stream as the EncodedImage (`BPC 1`, `DeviceGray`, `JBIG2Decode`) |
+| `.jb2` | `jbig2-decode` | jbig2-go `Decode` under byblos's caps (1<<26 pixels, 1<<16 symbols and regions): a Bitmap |
+| | `jbig2-decode-globals` | the same with the globals stream `fx-jbig2-symbol-globals.jb2` of the input directory; no file for that file itself or when it is absent. A `jbig2.ErrUnsupportedFeature` is class `jbig2/unsupported`. A Bitmap |
 | `.content` | `lex` | the tokens of `content.NewLexer(data)`, one line `<kind> <num as %016x> <text hex> <alias 0\|1>` each (`kind` is the number of `content.Kind`), then `eof`, or `error <quoted message>` at the first error, or `truncated` after 100 000 tokens |
 | | `walk`, `walk-tight` | `content.Walk(ctx, data, 0, env)` with the mock env below and `lim`: the Scan as a struct: `images` and `inline_images` (`<i>.{name, id, ctm (6), box (4: llx lly urx ury), inline, clip (nil or 4), opaque, index}`), `text_chars`, `text_ops`, `inked_text_ops`, `text_shows` (`<i>.{raw (hex), font, font_id, size, char_spacing, word_spacing, hscale, rise, mode, trm (6), index}`), `paints` (`<i>.{op, box, fill.{space, comps}, stroke.{space, comps}, index, clip, ctm}`), `shading_ops`, `inline_imgs`, `unresolved` |
 
@@ -279,7 +282,7 @@ wins. The Rust `Error` variant has to map to the same token.
 | `memory-limit` | `ErrMemoryLimit` (never expected with `SetMemoryLimit(0)`) |
 | `not-implemented/<capability>` | `*NotImplemented` |
 | `mirrored-orientation` | `ErrMirroredOrientation` |
-| `jbig2/unsupported` | `ErrUnsupportedJBIG2Feature` |
+| `jbig2/unsupported` | `jbig2.ErrUnsupportedFeature` (jbig2-go) |
 | `unstampable-rune` | `ErrUnstampableRune` |
 | `not-single-raster` | `ErrNotSingleRaster` (without a `RasterRefusal`) |
 | `unsupported-codec` | `ErrUnsupportedImageCodec` (without a `RasterRefusal`) |
@@ -297,8 +300,8 @@ Every public operation of docs/scope.md section 2 is reached by an operation: `I
 `InspectContext` by `inspect`; `ExtractPageRaster*` by `extract`; `RecordExtraction*`,
 `ReadProvenance*` and `WriteProvenance*` by `record`, `provenance-read`, `provenance-write`;
 `RenderPage*` by `render`; `Optimize*` by the four `optimize` ops; `StampTextLayer*` by `stamp`;
-`ReplaceImages*` by `replace`; `BuildFromPages*` by `edit`; `BuildPDF*` and `TranscodePNG` by
+`ReplaceImages*` by `replace`; `OpenDocument`, `PageCount`, `PageRaster` and `Info` by `opendoc`; `BuildFromPages*` by `edit`; `BuildPDF*` and `TranscodePNG` by
 `build` and `transcode`; `Embed*`, `EXIF*` by `embed`, `rotation`, `orientation`;
-`Downsample*`, `Sauvola`, `Quantize*`, `EncodeJBIG2*`, `DecodeJBIG2Generic` by their ops. Not
+`Downsample*`, `Sauvola`, `Quantize*` and the jbig2-go codec by their ops. Not
 covered by an operation: `ValidatePages`, `NewBuildWriter`, `UpgradeCandidates`, `Capabilities`,
 and the in-memory types, which `cargo test` ports cover.

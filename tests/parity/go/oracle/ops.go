@@ -10,6 +10,7 @@ import (
 
 	"github.com/dobbo-ca/byblos"
 	"github.com/dobbo-ca/byblos/internal/render"
+	jbig2 "github.com/dobbo-ca/jbig2-go"
 )
 
 // baseLim is the Limits of every operation without the `-tight` suffix: byblos's defaults, except
@@ -60,6 +61,7 @@ func opsFor(kind string) []op {
 	switch kind {
 	case "pdf":
 		add("inspect", true, opInspect)
+		add("opendoc", false, opOpenDocument)
 		add("extract", true, opExtract)
 		add("record", true, opRecord)
 		add("render", true, opRender)
@@ -157,6 +159,55 @@ func pageCount(in *input) (int, error) {
 	return len(di.Pages), nil
 }
 
+// opOpenDocument parses once and reads everything from that Document: the page count, then Info,
+// then the raster of the first maxPages pages, each as in inspect and extract.
+func opOpenDocument(in *input, lim byblos.Limits) ([]byte, error) {
+	ctx := context.Background()
+	doc, err := byblos.OpenDocument(ctx, reader(in), lim)
+	if err != nil {
+		return nil, err
+	}
+	defer doc.Close()
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "page_count=%d\n== info\n", doc.PageCount())
+	di, err := protect(func() (*byblos.DocumentInfo, error) { return doc.Info(ctx) })
+	if err != nil {
+		fmt.Fprintf(&b, "err %s\n", errClass(err))
+	} else {
+		b.Write(dumpDocument(di))
+	}
+	for p := 1; p <= min(doc.PageCount(), maxPages); p++ {
+		fmt.Fprintf(&b, "== page %d\n", p)
+		pr, err := protect(func() (*byblos.PageRaster, error) { return doc.PageRaster(ctx, p) })
+		writeRaster(&b, pr, err)
+	}
+	return b.Bytes(), nil
+}
+
+// writeRaster is one page section of extract and opendoc: `err <class>`, or the raster.
+func writeRaster(b *bytes.Buffer, pr *byblos.PageRaster, err error) {
+	if err != nil {
+		fmt.Fprintf(b, "err %s\n", errClass(err))
+		return
+	}
+	var d dw
+	d.rect("bounds", pr.Bounds)
+	d.rect("page", pr.Page)
+	if pr.RasterQuad == nil {
+		d.nilv("raster_quad")
+	} else {
+		d.fs("raster_quad", pr.RasterQuad[:])
+	}
+	d.i("obj_nr", int64(pr.ObjNr))
+	d.i("dropped_annots", int64(pr.DroppedAnnots))
+	d.b2("bitonal", pr.Bitonal)
+	d.b2("covers_page", pr.CoversPage())
+	b.Write(d.bytes())
+	b.WriteString("image\n")
+	b.Write(imageDump(pr.Image))
+	b.WriteString("\n")
+}
+
 // opExtract extracts the first maxPages pages (page 1 when Inspect fails), one section each:
 // `== page <n>` and then `err <class>` or the raster, then `== stats` and the process-global
 // counters (reset before the first page).
@@ -173,26 +224,7 @@ func opExtract(in *input, lim byblos.Limits) ([]byte, error) {
 		pr, err := protect(func() (*byblos.PageRaster, error) {
 			return byblos.ExtractPageRasterLimits(context.Background(), reader(in), p, lim)
 		})
-		if err != nil {
-			fmt.Fprintf(&b, "err %s\n", errClass(err))
-			continue
-		}
-		var d dw
-		d.rect("bounds", pr.Bounds)
-		d.rect("page", pr.Page)
-		if pr.RasterQuad == nil {
-			d.nilv("raster_quad")
-		} else {
-			d.fs("raster_quad", pr.RasterQuad[:])
-		}
-		d.i("obj_nr", int64(pr.ObjNr))
-		d.i("dropped_annots", int64(pr.DroppedAnnots))
-		d.b2("bitonal", pr.Bitonal)
-		d.b2("covers_page", pr.CoversPage())
-		b.Write(d.bytes())
-		b.WriteString("image\n")
-		b.Write(imageDump(pr.Image))
-		b.WriteString("\n")
+		writeRaster(&b, pr, err)
 	}
 	st := byblos.ExtractStats()
 	b.WriteString("== stats\n")
@@ -648,12 +680,30 @@ func parsePBM(data []byte) (*byblos.Bitmap, error) {
 
 var errBadInput = fmt.Errorf("oracle: bad pbm")
 
+// jbig2Limits are the caps byblos decodes under (jbig2.go of byblos: maxJBIG2Pixels,
+// maxJBIG2Symbols, maxJBIG2Regions).
+var jbig2Limits = jbig2.Limits{PagePixels: 1 << 26, Symbols: 1 << 16, Regions: 1 << 16}
+
+// encodeJBIG2 and decodeJBIG2 call jbig2-go: byblos has no JBIG2 entry points of its own.
+func encodeJBIG2(m *byblos.Bitmap) ([]byte, error) {
+	b := &jbig2.Bitmap{W: m.Width, H: m.Height, Stride: m.Stride, Pix: m.Pix}
+	return jbig2.Encode(context.Background(), b, jbig2.Limits{})
+}
+
+func decodeJBIG2(data, globals []byte) (*byblos.Bitmap, error) {
+	m, err := jbig2.Decode(context.Background(), data, globals, jbig2Limits)
+	if err != nil {
+		return nil, err
+	}
+	return &byblos.Bitmap{Width: m.W, Height: m.H, Stride: m.Stride, Pix: m.Pix}, nil
+}
+
 func opJBIG2Encode(in *input, _ byblos.Limits) ([]byte, error) {
 	m, err := parsePBM(in.data)
 	if err != nil {
 		return nil, errSkip
 	}
-	b, err := byblos.EncodeJBIG2Generic(m)
+	b, err := encodeJBIG2(m)
 	if err != nil {
 		return nil, err
 	}
@@ -665,17 +715,24 @@ func opJBIG2Image(in *input, _ byblos.Limits) ([]byte, error) {
 	if err != nil {
 		return nil, errSkip
 	}
-	e, err := byblos.EncodeJBIG2Image(m)
+	data, err := encodeJBIG2(m)
 	if err != nil {
 		return nil, err
 	}
 	var d dw
-	dumpEncoded(&d, "", e)
+	dumpEncoded(&d, "", byblos.EncodedImage{
+		Width:      m.Width,
+		Height:     m.Height,
+		BPC:        1,
+		ColorSpace: byblos.ColorSpace{Name: "DeviceGray"},
+		Filter:     "JBIG2Decode",
+		Data:       data,
+	})
 	return d.bytes(), nil
 }
 
 func opJBIG2Decode(in *input, _ byblos.Limits) ([]byte, error) {
-	m, err := byblos.DecodeJBIG2Generic(in.data)
+	m, err := decodeJBIG2(in.data, nil)
 	if err != nil {
 		return nil, err
 	}

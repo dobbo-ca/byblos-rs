@@ -1,9 +1,11 @@
 github.com/clipperhouse/uax29/v2 v2.7.0 h1:+gs4oBZ2gPfVrKPthwbMzWZDaAFPGYK72F0NJv2v7Vk=
 github.com/clipperhouse/uax29/v2 v2.7.0/go.mod h1:EFJ2TJMRUaplDxHKj1qAEhCtQPW2tJSwu5BF98AuoVM=
+github.com/dobbo-ca/jbig2-go v0.2.0 h1:3Dy0+88DuzmqkVK0Uo4XoPfydM0qX7BISRmujDgCV4U=
+github.com/dobbo-ca/jbig2-go v0.2.0/go.mod h1:TKhqQvNjIdWAFwXTeeKNlKkdw2ppn+NgK23tDQdc6S0=
 github.com/dobbo-ca/jpeg-go v0.7.0 h1:Ki4iIDlsBpyaDs8G29fwIDPoMtnNQXBQ+v0e+d9Sk4I=
 github.com/dobbo-ca/jpeg-go v0.7.0/go.mod h1:9/XuoqEPO9n3BgqJz/CWk3lCfFOKgGVyOdEB/vLfAiw=
-github.com/dobbo-ca/pdf-go v0.17.0 h1:5xaIlZyUVOdYlEBPcS4vnY4J3NvDv7Zh5vOKt+egnSQ=
-github.com/dobbo-ca/pdf-go v0.17.0/go.mod h1:qQVgS3FqgKO5uEEj0kdu/05NeT5L3NgPA/M1lDUukKI=
+github.com/dobbo-ca/pdf-go v0.17.2 h1:sEKVhx1Hiy/0ikJi1IJS8GGGFatzzaUZyo63FVm0nqs=
+github.com/dobbo-ca/pdf-go v0.17.2/go.mod h1:qQVgS3FqgKO5uEEj0kdu/05NeT5L3NgPA/M1lDUukKI=
 github.com/google/jsonschema-go v0.4.3 h1:/DBOLZTfDow7pe2GmaJNhltueGTtDKICi8V8p+DQPd0=
 github.com/google/jsonschema-go v0.4.3/go.mod h1:r5quNTdLOYEz95Ru18zA0ydNbBuYoo9tgaYcxEYhJVE=
 github.com/hhrutter/tiff v1.0.7 h1:Oelnv46vb9gycPsotT0q1IoJ6Ywkzd77I1smgQvkP7g=

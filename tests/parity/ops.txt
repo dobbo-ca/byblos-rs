@@ -33,6 +33,7 @@ quantize-indexed-16
 # PDF ops (oracle-pdf; Rust side in examples/oracle/pdf.rs).
 inspect
 inspect-tight
+opendoc
 extract
 extract-tight
 record
