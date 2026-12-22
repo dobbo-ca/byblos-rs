@@ -4,6 +4,11 @@
 //! mode 3 (invisible), through [`crate::glyphless`]'s empty-outline font, so a reader can select
 //! and search text that paints nothing (design spec section 7).
 //!
+//! A word of printable ASCII is written with a simple TrueType font, as Go writes it. Any other
+//! word is written with an Identity-H composite font per Unicode plane over the same program: the
+//! code is the low 16 bits of the character and `/ToUnicode` gives the plane back. A
+//! right-to-left word is written in visual order, which text extractors expect.
+//!
 //! Go's `StampTextLayer`, `StampTextLayerContext` and `StampTextLayerLimits` are this one
 //! function: it takes `&Limits` and a cancel flag, reads the document from a byte slice and
 //! returns the stamped document. A cancelled call returns no bytes.
@@ -19,6 +24,8 @@
 //!   cannot occur.
 //! * The words and the content stream of a page are charged to the document's `max_alloc`
 //!   ledger before they are allocated.
+//! * Go refuses every rune outside printable ASCII; here only control characters are refused
+//!   (docs/decisions/unicode-text-layer.md).
 
 use crate::error::{Error, Result};
 use crate::glyphless;
@@ -105,7 +112,7 @@ fn rect_string(b: &Rect) -> String {
 
 /// `prepareWord`: validates `w` and computes its placement. `Ok(None)` for an empty word
 /// (nothing to stamp), [`Error::Image`] for a non-positive box and
-/// [`Error::UnstampableRune`] for a rune outside the font: silently dropping recognized text is
+/// [`Error::UnstampableRune`] for a control character: silently dropping recognized text is
 /// the failure class this port rejects.
 fn prepare_word(w: &PositionedWord) -> Result<Option<PreparedWord<'_>>> {
     if w.text.is_empty() {
@@ -125,8 +132,11 @@ fn prepare_word(w: &PositionedWord) -> Result<Option<PreparedWord<'_>>> {
     // The natural advance, in font units (1000ths of an em).
     let mut nat_fu = 0.0f64;
     for r in w.text.chars() {
-        let wd = glyphless::width(r).ok_or(Error::UnstampableRune(r))?;
-        nat_fu += f64::from(wd);
+        if r.is_control() {
+            return Err(Error::UnstampableRune(r));
+        }
+        // The CID of a rune is its low 16 bits.
+        nat_fu += f64::from(glyphless::cid_width(r as u16));
     }
     Ok(Some(PreparedWord {
         text: &w.text,
@@ -145,18 +155,103 @@ impl PreparedWord<'_> {
     /// `ops`: the word's Tf/Tz/Tm/Tj operator group, appended to `buf`. Tm stays a pure
     /// translation and all scaling lives in Tf/Tz, so a Tm bug is obvious rather than absorbed
     /// into a scale factor.
-    fn ops(&self, font_name: &str, buf: &mut Vec<u8>) {
+    ///
+    /// `simple` names the page's simple font and `planes[p]` its composite font for plane `p`;
+    /// each name is used only if a word needs it.
+    fn ops(&self, simple: &str, planes: &[String; 17], buf: &mut Vec<u8>) -> Result<()> {
+        let ascii = self.text.is_ascii();
+        let chars = if ascii {
+            Vec::new()
+        } else {
+            visual_order(self.text)?
+        };
+        let mut plane = chars.first().map_or(0, |&c| plane_of(c));
+        let font_name = if ascii { simple } else { &planes[plane] };
+        let fs = format_f(self.fs, 4);
         let s = format!(
-            "/{font_name} {} Tf\n{} Tz\n1 0 0 1 {} {} Tm\n(",
-            format_f(self.fs, 4),
+            "/{font_name} {fs} Tf\n{} Tz\n1 0 0 1 {} {} Tm\n",
             format_f(self.tz, 4),
             format_f(self.tx, 4),
             format_f(self.ty, 4),
         );
         buf.extend_from_slice(s.as_bytes());
-        escape_pdf_string(self.text, buf);
-        buf.extend_from_slice(b") Tj\n");
+        if ascii {
+            buf.push(b'(');
+            escape_pdf_string(self.text, buf);
+            buf.extend_from_slice(b") Tj\n");
+            return Ok(());
+        }
+        buf.push(b'<');
+        for c in chars {
+            // Tz and the text position carry over a change of font.
+            if plane_of(c) != plane {
+                plane = plane_of(c);
+                let s = format!("> Tj\n/{} {fs} Tf\n<", planes[plane]);
+                buf.extend_from_slice(s.as_bytes());
+            }
+            for shift in [12, 8, 4, 0] {
+                buf.push(b"0123456789ABCDEF"[(c as usize >> shift) & 15]);
+            }
+        }
+        buf.extend_from_slice(b"> Tj\n");
+        Ok(())
     }
+}
+
+/// The Unicode plane of `c`, 0 to 16.
+fn plane_of(c: char) -> usize {
+    c as usize >> 16
+}
+
+/// A letter or mark of a right-to-left script; its digits are written left to right.
+fn is_rtl(c: char) -> bool {
+    matches!(
+        c,
+        '\u{590}'..='\u{8ff}'
+            | '\u{fb1d}'..='\u{fdff}'
+            | '\u{fe70}'..='\u{fefe}'
+            | '\u{10800}'..='\u{10fff}'
+            | '\u{1e800}'..='\u{1efff}'
+    ) && !matches!(
+        c,
+        '\u{660}'..='\u{669}' | '\u{66b}'..='\u{66c}' | '\u{6f0}'..='\u{6f9}'
+    )
+}
+
+/// The characters of a word in the order they are drawn, left to right.
+///
+/// ponytail: not the full bidirectional algorithm (UAX #9): a word with a right-to-left letter
+/// is reversed, its other runs are turned back, and the ASCII punctuation around those runs stays
+/// mirrored. Use UAX #9 if words with nested directions need it.
+fn visual_order(text: &str) -> Result<Vec<char>> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(text.chars().count())?;
+    v.extend(text.chars());
+    if !v.iter().any(|&c| is_rtl(c)) {
+        return Ok(v);
+    }
+    v.reverse();
+    for run in v.split_mut(|&c| is_rtl(c)) {
+        let inner = |c: &char| !c.is_ascii_punctuation() && !c.is_whitespace();
+        let start = run.iter().position(inner).unwrap_or(run.len());
+        let end = run.iter().rposition(inner).map_or(start, |i| i + 1);
+        run[start..end].reverse();
+        let (head, rest) = run.split_at_mut(start);
+        for c in head.iter_mut().chain(&mut rest[end - start..]) {
+            *c = match *c {
+                '(' => ')',
+                ')' => '(',
+                '[' => ']',
+                ']' => '[',
+                '{' => '}',
+                '}' => '{',
+                '<' => '>',
+                '>' => '<',
+                other => other,
+            };
+        }
+    }
+    Ok(v)
 }
 
 /// `escapePDFString`: backslash-escapes the three bytes ISO 32000-1 7.3.4.2 requires inside a
@@ -186,8 +281,8 @@ fn escape_pdf_string(s: &str, out: &mut Vec<u8>) {
 /// # Errors
 /// [`Error::Cancelled`]; the errors of [`pdfdoc::open`]; [`Error::Image`] for a text layer with
 /// more pages than the document or a word whose box is not positive;
-/// [`Error::UnstampableRune`] for a rune outside printable ASCII; [`Error::Alloc`]; and the
-/// errors of [`pdfdoc::Doc::add_font_resource`], [`pdfdoc::Doc::append_content`] and
+/// [`Error::UnstampableRune`] for a control character; [`Error::Alloc`]; and the errors of
+/// [`pdfdoc::Doc::add_font_resource`], [`pdfdoc::Doc::append_content`] and
 /// [`pdfdoc::Doc::write`].
 pub fn stamp_text_layer(
     data: &[u8],
@@ -227,11 +322,20 @@ pub fn stamp_text_layer(
         }
 
         // The placements, then the content stream (an escaped word is at most twice its text),
-        // are held at once.
+        // are held at once. A non-ASCII word is at most four hex digits and four bytes of
+        // reordering per byte of text, and two font changes per character beyond plane 0.
         let mut est =
             (words.len() as u64).saturating_mul((std::mem::size_of::<PreparedWord>() + 160) as u64);
         for w in words {
-            est = est.saturating_add((w.text.len() as u64).saturating_mul(2));
+            let len = w.text.len() as u64;
+            let bytes = if w.text.is_ascii() {
+                len.saturating_mul(2)
+            } else {
+                let wide = w.text.chars().filter(|&c| plane_of(c) != 0).count() as u64;
+                len.saturating_mul(8)
+                    .saturating_add(wide.saturating_mul(128))
+            };
+            est = est.saturating_add(bytes);
         }
         let _held = mem.charge(est)?;
 
@@ -246,12 +350,32 @@ pub fn stamp_text_layer(
             continue;
         }
 
-        let font_name = d.add_font_resource(page_num, &font, cancel)?;
+        // Only the fonts this page's words use are bound into it.
+        let (mut ascii, mut used) = (false, 0u32);
+        for pw in &prepared {
+            check_cancel(cancel)?;
+            if pw.text.is_ascii() {
+                ascii = true;
+            } else {
+                used = pw.text.chars().fold(used, |u, c| u | (1 << plane_of(c)));
+            }
+        }
+        let mut simple = String::new();
+        if ascii {
+            simple = d.add_font_resource(page_num, &font, cancel)?;
+        }
+        let mut planes: [String; 17] = Default::default();
+        for (plane, name) in (0u8..).zip(&mut planes) {
+            if used & (1 << plane) != 0 {
+                *name = d.add_unicode_font_resource(page_num, &font, plane, cancel)?;
+            }
+        }
         let mut buf: Vec<u8> = Vec::new();
         buf.try_reserve_exact(est.try_into().unwrap_or(usize::MAX))?;
         buf.extend_from_slice(b"BT\n3 Tr\n");
         for pw in &prepared {
-            pw.ops(&font_name, &mut buf);
+            check_cancel(cancel)?;
+            pw.ops(&simple, &planes, &mut buf)?;
         }
         buf.extend_from_slice(b"ET\n");
         d.append_content(page_num, &buf, cancel)?;
@@ -534,7 +658,7 @@ mod tests {
         assert_eq!(pw.ty, 30.0 + 0.2 * 12.0);
         assert_eq!(pw.tz, 100.0 * 30.0 * 1000.0 / (nat * 12.0));
         let mut buf = Vec::new();
-        pw.ops("F", &mut buf);
+        pw.ops("F", &Default::default(), &mut buf).unwrap();
         let s = String::from_utf8(buf).unwrap();
         assert!(s.starts_with("/F 12.0000 Tf\n"));
         assert!(s.ends_with("1 0 0 1 30.0000 32.4000 Tm\n(OCR) Tj\n"));
@@ -566,11 +690,81 @@ mod tests {
     #[test]
     fn unstampable_rune_is_refused_not_substituted() {
         let tl = TextLayer {
-            pages: vec![vec![word("caf\u{e9}", 10, 10, 50, 22)]],
+            pages: vec![vec![word("caf\u{7}", 10, 10, 50, 22)]],
         };
         let e = stamp_text_layer(&minimal_pdf(&[""]), &tl, None, &limits(), &never()).unwrap_err();
-        assert_eq!(e, Error::UnstampableRune('\u{e9}'));
+        assert_eq!(e, Error::UnstampableRune('\u{7}'));
         assert_eq!(e.class(), "unstampable-rune");
+    }
+
+    /// Every character comes back through the stamped fonts, and the advances fill the box.
+    #[test]
+    fn unicode_words_read_back_and_fill_their_boxes() {
+        let texts = [
+            "caf\u{e9}",
+            "\u{3a9}\u{2260}",
+            "\u{65e5}\u{672c}\u{8a9e}",
+            "\u{1f600}a\u{1d4b3}",
+        ];
+        let words = texts
+            .iter()
+            .zip(0i64..)
+            .map(|(t, i)| word(t, 72, 700 - 30 * i, 172, 712 - 30 * i))
+            .collect();
+        let stamped = stamp(&minimal_pdf(&[""]), words);
+
+        let mut d = pdfdoc::open(&stamped, &limits(), &never()).unwrap();
+        let p = d.page(1).unwrap();
+        let mut lex = Lexer::new(&p.content);
+        let mut font: Option<std::sync::Arc<pdfdoc::TextFont>> = None;
+        let (mut name, mut num, mut fs, mut tz) = (Vec::new(), 0.0, 0.0, 0.0);
+        // The text and the width of each word, in the order stamped.
+        let mut got: Vec<(String, f64)> = Vec::new();
+        while let Ok(Some(tok)) = lex.next_token() {
+            match tok.kind {
+                Kind::Number => num = tok.num,
+                Kind::Name => name = tok.text.to_vec(),
+                Kind::String => {
+                    let f = font.as_ref().expect("a string with no font");
+                    let (text, width) = got.last_mut().expect("a string before Tm");
+                    let mut bytes: &[u8] = &tok.text;
+                    while let Some((code, n)) = f.next_code(bytes) {
+                        assert!(f.unicode(code, text), "no text for code {code:04x}");
+                        *width += f.advance(code) * fs * tz / 100.0;
+                        bytes = &bytes[n..];
+                    }
+                }
+                Kind::Keyword => match &*tok.text {
+                    b"Tf" => {
+                        fs = num;
+                        let found = d.text_font(p.scope, &name, &never()).unwrap();
+                        font = Some(found.expect("the font of a Tf").1);
+                    }
+                    b"Tz" => tz = num,
+                    b"Tm" => got.push((String::new(), 0.0)),
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        assert_eq!(got.len(), texts.len());
+        for ((text, width), want) in got.iter().zip(texts) {
+            assert_eq!(text, want);
+            assert!((width - 100.0).abs() < 1e-3, "{want:?}: width {width}");
+        }
+    }
+
+    #[test]
+    fn right_to_left_words_are_in_visual_order() {
+        let visual = |t: &str| -> String { visual_order(t).unwrap().into_iter().collect() };
+        assert_eq!(
+            visual("\u{5e9}\u{5dc}\u{5d5}\u{5dd}12"),
+            "12\u{5dd}\u{5d5}\u{5dc}\u{5e9}"
+        );
+        assert_eq!(visual("(\u{5d0}\u{5d1})"), "(\u{5d1}\u{5d0})");
+        assert_eq!(visual("na\u{ef}ve"), "na\u{ef}ve");
+        assert_eq!(visual("\u{5d0}\u{5d1} 12"), "12 \u{5d1}\u{5d0}");
+        assert_eq!(visual("\u{663}\u{66b}\u{661}"), "\u{663}\u{66b}\u{661}");
     }
 
     #[test]

@@ -34,6 +34,7 @@
 use super::Doc;
 use crate::content::{IDENTITY, Kind, Lexer, Matrix};
 use crate::error::{Error, Result};
+use crate::glyphless;
 use crate::go::fmt::format_f;
 use crate::limits::check_cancel;
 use pdf::model::{EntryObject, XRefTable};
@@ -265,6 +266,45 @@ fn bracket(mem: &Mem, head: Option<Ref>, c: &[Object], tail: Ref) -> Result<Obje
     Ok(Object::Array(v))
 }
 
+/// The `/ToUnicode` CMap of the composite font of `plane`: code `c` is the character
+/// `plane << 16 | c`. One range for each high byte, so that no destination carries into its
+/// high byte; the surrogates of plane 0 are no characters and have none.
+pub(super) fn to_unicode_cmap(plane: u8) -> String {
+    let rows: Vec<(u32, char)> = (0..=0xffu32)
+        .filter_map(|hh| {
+            char::from_u32((u32::from(plane) << 16) | (hh << 8)).map(|first| (hh, first))
+        })
+        .collect();
+    let mut s = String::from(
+        "/CIDInit /ProcSet findresource begin\n\
+         12 dict begin\n\
+         begincmap\n\
+         /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
+         /CMapName /Adobe-Identity-UCS def\n\
+         /CMapType 2 def\n\
+         1 begincodespacerange\n\
+         <0000> <FFFF>\n\
+         endcodespacerange\n",
+    );
+    // A block holds at most 100 ranges, and its count must be exact.
+    for block in rows.chunks(100) {
+        s += &format!("{} beginbfrange\n", block.len());
+        for &(hh, first) in block {
+            s += &format!("<{hh:02X}00> <{hh:02X}FF> <");
+            for unit in first.encode_utf16(&mut [0; 2]) {
+                s += &format!("{unit:04X}");
+            }
+            s += ">\n";
+        }
+        s += "endbfrange\n";
+    }
+    s += "endcmap\n\
+          CMapName currentdict /CMap defineresource pop\n\
+          end\n\
+          end\n";
+    s
+}
+
 impl Doc {
     /// `AddFontResource`: embeds `f` as an indirect font object the first time it is called
     /// for a given `f.base_font` on this document, then binds it into page `n`'s `/Font`
@@ -290,8 +330,115 @@ impl Doc {
         self.bind_font(n, font, cancel)
     }
 
-    /// The font objects of `f`: `/FontFile2` stream, `/FontDescriptor`, `/Font`.
-    fn embed_font(&mut self, f: &TrueTypeFont, cancel: &AtomicBool) -> Result<Ref> {
+    /// Like [`Doc::add_font_resource`], for the Identity-H composite font over `f`'s program
+    /// whose codes are the low 16 bits of the characters of Unicode plane `plane`. The planes
+    /// share one CIDFont; each has its own `/ToUnicode`.
+    ///
+    /// `f` is the glyphless font: the CIDFont maps CIDs to glyphs and advances by
+    /// [`glyphless::cid_glyph`] and [`glyphless::cid_width`].
+    ///
+    /// # Errors
+    /// As [`Doc::add_font_resource`], and [`Error::Cancelled`].
+    pub(crate) fn add_unicode_font_resource(
+        &mut self,
+        n: usize,
+        f: &TrueTypeFont,
+        plane: u8,
+        cancel: &AtomicBool,
+    ) -> Result<String> {
+        let key = format!("{}/{plane}", f.base_font);
+        let font = match self.font_refs.get(&key) {
+            Some(r) => *r,
+            None => {
+                let cid_font = self.cid_font(f, cancel)?;
+                let mem: Mem = self.ctx.xref.mem().clone();
+                // At most 256 lines of 30 bytes and a header.
+                let _held = mem.charge(16 << 10)?;
+                let cmap = to_unicode_cmap(plane);
+                let to_unicode = self.new_content_stream(cmap.as_bytes(), cancel)?;
+                let mut font = Dict::default();
+                font.set(b"Type", Object::Name(b"Font".to_vec()));
+                font.set(b"Subtype", Object::Name(b"Type0".to_vec()));
+                font.set(b"BaseFont", Object::Name(f.base_font.as_bytes().to_vec()));
+                font.set(b"Encoding", Object::Name(b"Identity-H".to_vec()));
+                font.set(
+                    b"DescendantFonts",
+                    Object::Array(vec![Object::Ref(cid_font)]),
+                );
+                font.set(b"ToUnicode", Object::Ref(to_unicode));
+                let r = self
+                    .ctx
+                    .xref
+                    .ind_ref_for_new_object(Object::Dict(font))
+                    .map_err(|e| font_err(f, e))?;
+                self.font_refs.insert(key, r);
+                r
+            }
+        };
+        self.bind_font(n, font, cancel)
+    }
+
+    /// The CIDFont of the composite fonts over `f`, made once per document.
+    fn cid_font(&mut self, f: &TrueTypeFont, cancel: &AtomicBool) -> Result<Ref> {
+        let key = format!("{}/cid", f.base_font);
+        if let Some(r) = self.font_refs.get(&key) {
+            return Ok(*r);
+        }
+        let descr_ref = self.font_descriptor(f, cancel)?;
+        let mem: Mem = self.ctx.xref.mem().clone();
+
+        // Two bytes, big-endian, for each of the 65536 CIDs.
+        const MAP_LEN: usize = 2 << 16;
+        let held = mem.charge(MAP_LEN as u64)?;
+        let mut map = Vec::new();
+        map.try_reserve_exact(MAP_LEN)?;
+        for cid in 0..=u16::MAX {
+            map.extend_from_slice(&glyphless::cid_glyph(cid).to_be_bytes());
+        }
+        let cid_to_gid = self.new_content_stream(&map, cancel)?;
+        drop((map, held));
+
+        let width_bytes = f.widths.len().saturating_mul(std::mem::size_of::<Object>());
+        let _held = mem.charge(width_bytes as u64)?;
+        let mut widths = Vec::new();
+        widths.try_reserve_exact(f.widths.len())?;
+        widths.extend(f.widths.iter().map(|&w| Object::Integer(w)));
+
+        let mut system = Dict::default();
+        system.set(b"Registry", Object::String(b"Adobe".to_vec()));
+        system.set(b"Ordering", Object::String(b"Identity".to_vec()));
+        system.set(b"Supplement", Object::Integer(0));
+        let mut font = Dict::default();
+        font.set(b"Type", Object::Name(b"Font".to_vec()));
+        font.set(b"Subtype", Object::Name(b"CIDFontType2".to_vec()));
+        font.set(b"BaseFont", Object::Name(f.base_font.as_bytes().to_vec()));
+        font.set(b"CIDSystemInfo", Object::Dict(system));
+        font.set(b"FontDescriptor", Object::Ref(descr_ref));
+        font.set(
+            b"DW",
+            Object::Integer(i64::from(glyphless::cid_width(u16::MAX))),
+        );
+        font.set(
+            b"W",
+            Object::Array(vec![Object::Integer(f.first_char), Object::Array(widths)]),
+        );
+        font.set(b"CIDToGIDMap", Object::Ref(cid_to_gid));
+        let r = self
+            .ctx
+            .xref
+            .ind_ref_for_new_object(Object::Dict(font))
+            .map_err(|e| font_err(f, e))?;
+        self.font_refs.insert(key, r);
+        Ok(r)
+    }
+
+    /// The `/FontFile2` stream and `/FontDescriptor` of `f`, made once per document and shared by
+    /// every font over its program.
+    fn font_descriptor(&mut self, f: &TrueTypeFont, cancel: &AtomicBool) -> Result<Ref> {
+        let key = format!("{}/descriptor", f.base_font);
+        if let Some(r) = self.font_refs.get(&key) {
+            return Ok(*r);
+        }
         let xt = &mut self.ctx.xref;
         let mem: Mem = xt.mem().clone();
 
@@ -308,19 +455,10 @@ impl Doc {
             .ind_ref_for_new_object(Object::Stream(Box::new(fsd)))
             .map_err(|e| font_err(f, e))?;
 
-        // The widths array is caller-sized: charge it before building it.
-        let width_bytes = f.widths.len().saturating_mul(std::mem::size_of::<Object>());
-        let held = mem.charge(width_bytes as u64).map_err(|e| font_err(f, e))?;
-        let mut widths = Vec::new();
-        widths.try_reserve_exact(f.widths.len())?;
-        widths.extend(f.widths.iter().map(|&w| Object::Integer(w)));
-        drop(held);
         let bbox: Vec<Object> = f.font_bbox.iter().map(|&v| Object::Integer(v)).collect();
-
-        let name = || Object::Name(f.base_font.as_bytes().to_vec());
         let mut descr = Dict::default();
         descr.set(b"Type", Object::Name(b"FontDescriptor".to_vec()));
-        descr.set(b"FontName", name());
+        descr.set(b"FontName", Object::Name(f.base_font.as_bytes().to_vec()));
         descr.set(b"Flags", Object::Integer(f.flags));
         descr.set(b"FontBBox", Object::Array(bbox));
         descr.set(b"ItalicAngle", Object::Integer(f.italic_angle));
@@ -332,7 +470,25 @@ impl Doc {
         let descr_ref = xt
             .ind_ref_for_new_object(Object::Dict(descr))
             .map_err(|e| font_err(f, e))?;
+        self.font_refs.insert(key, descr_ref);
+        Ok(descr_ref)
+    }
 
+    /// The font objects of `f`: `/FontFile2` stream, `/FontDescriptor`, `/Font`.
+    fn embed_font(&mut self, f: &TrueTypeFont, cancel: &AtomicBool) -> Result<Ref> {
+        let descr_ref = self.font_descriptor(f, cancel)?;
+        let xt = &mut self.ctx.xref;
+        let mem: Mem = xt.mem().clone();
+
+        // The widths array is caller-sized: charge it before building it.
+        let width_bytes = f.widths.len().saturating_mul(std::mem::size_of::<Object>());
+        let held = mem.charge(width_bytes as u64).map_err(|e| font_err(f, e))?;
+        let mut widths = Vec::new();
+        widths.try_reserve_exact(f.widths.len())?;
+        widths.extend(f.widths.iter().map(|&w| Object::Integer(w)));
+        drop(held);
+
+        let name = || Object::Name(f.base_font.as_bytes().to_vec());
         let last_char = f
             .first_char
             .checked_add(to_i64(f.widths.len()))

@@ -27,6 +27,10 @@ use super::*;
 use crate::content::{self, IDENTITY};
 use crate::error::Error;
 use crate::limits::Limits;
+use crate::stamp::{PositionedWord, TextLayer, stamp_text_layer};
+use crate::text::cmap::CMap;
+use pdf::WriteEnv;
+use pdf::object::Ref;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -1695,4 +1699,82 @@ fn strict_image_data_copies_only_the_parameters_it_reads() {
     let got = d.strict_image_data(&mut sd, 1 << 20, &mut |_| Ok(()), &never());
     let parms = got.unwrap().1.unwrap().decode_parms.unwrap();
     assert!(parms.find(b"K").is_some() && parms.find(b"Other").is_none());
+}
+
+/// Objects of `data` whose dictionary `pred` accepts.
+fn count_dicts(data: &[u8], pred: impl Fn(&Dict) -> bool) -> usize {
+    let mut d = open_default(data);
+    let xt = &mut d.ctx.xref;
+    let nums: Vec<i64> = xt.table.keys().copied().filter(|&n| n != 0).collect();
+    nums.into_iter()
+        .filter(|&num| {
+            let r = Object::Ref(Ref { num, generation: 0 });
+            match xt.dereference(&r) {
+                Ok(Object::Dict(d)) => pred(d),
+                Ok(Object::Stream(s)) => pred(&s.dict),
+                _ => false,
+            }
+        })
+        .count()
+}
+
+#[test]
+fn unicode_fonts_share_one_program_and_one_cid_font() {
+    let base = pdf_of(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> /Contents 5 0 R >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> /Contents 5 0 R >>",
+        "<< /Length 0 >>\nstream\n\nendstream",
+    ]);
+    let stamp = |texts: [&str; 2]| {
+        let page = |text: &str| {
+            vec![PositionedWord {
+                text: text.to_string(),
+                bounds: crate::image::Rect::new(10, 10, 90, 22),
+            }]
+        };
+        let tl = TextLayer {
+            pages: texts.iter().map(|&t| page(t)).collect(),
+        };
+        stamp_text_layer(&base, &tl, None, &Limits::default(), &never()).unwrap()
+    };
+    let subtype =
+        |name: &'static str| move |d: &Dict| d.name_entry(b"Subtype") == Some(name.as_bytes());
+    let descriptor = |d: &Dict| d.find(b"FontFile2").is_some();
+
+    let ascii = stamp(["one", "two"]);
+    assert_eq!(count_dicts(&ascii, subtype("Type0")), 0);
+
+    let stamped = stamp(["caf\u{e9} \u{1f600}", "\u{e9}t\u{e9} \u{1f600}"]);
+    let env = WriteEnv::parity();
+    let optimized = optimize(&stamped, &Limits::default(), &env, &never()).unwrap();
+    for out in [stamped, optimized] {
+        assert_eq!(count_dicts(&out, descriptor), 1);
+        assert_eq!(count_dicts(&out, subtype("CIDFontType2")), 1);
+        assert_eq!(count_dicts(&out, subtype("Type0")), 2);
+        assert_eq!(count_dicts(&out, subtype("TrueType")), 0);
+    }
+}
+
+/// The `/ToUnicode` map of a plane parses back to that plane's characters.
+#[test]
+fn to_unicode_cmap_maps_every_plane() {
+    for (plane, blocks, code, want) in [
+        (0, vec![100, 100, 48], 0xe9, "\u{e9}"),
+        (0, vec![100, 100, 48], 0xfffd, "\u{fffd}"),
+        (1, vec![100, 100, 56], 0xf600, "\u{1f600}"),
+        (16, vec![100, 100, 56], 0xfffd, "\u{10fffd}"),
+    ] {
+        let s = text::to_unicode_cmap(plane);
+        let got: Vec<usize> = s
+            .lines()
+            .filter_map(|l| l.strip_suffix(" beginbfrange")?.parse().ok())
+            .collect();
+        assert_eq!(got, blocks, "plane {plane}");
+        let map = CMap::parse(s.as_bytes(), &Limits::default(), &never()).unwrap();
+        let mut out = String::new();
+        assert!(map.lookup(code, &mut out), "plane {plane} code {code:04x}");
+        assert_eq!(out, want);
+    }
 }

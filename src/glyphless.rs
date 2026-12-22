@@ -50,6 +50,21 @@ pub fn width(r: char) -> Option<u16> {
     WIDTHS.get(off as usize).copied()
 }
 
+/// The glyph a CID of the composite font draws: that of the covered rune with this value, else
+/// that of `0`. Every glyph is empty, so only the advance differs.
+pub fn cid_glyph(cid: u16) -> u16 {
+    char::from_u32(u32::from(cid))
+        .and_then(glyph_id)
+        .unwrap_or('0' as u16 - FIRST_RUNE as u16 + 1)
+}
+
+/// The advance of a CID of the composite font: [`width`] of its [`cid_glyph`].
+pub fn cid_width(cid: u16) -> u16 {
+    char::from_u32(u32::from(cid))
+        .and_then(width)
+        .unwrap_or(556)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

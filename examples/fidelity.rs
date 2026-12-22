@@ -4,8 +4,9 @@
 //! Usage: `fidelity <work-dir>`. Every fixture prints its numbers; the exit status is 1 when any
 //! of them is over its bound.
 
-use byblos::Limits;
 use byblos::opendoc::open_document;
+use byblos::stamp::{PositionedWord, TextLayer, stamp_text_layer};
+use byblos::{Limits, Rect};
 use std::error::Error;
 use std::fs;
 use std::path::Path;
@@ -1305,6 +1306,51 @@ fn check(dir: &Path, name: &str, content: &str, dpi: u32) -> Result<bool, Box<dy
     Ok(ok)
 }
 
+/// Stamps words outside ASCII on a blank page and reads them back with `pdftotext`.
+fn text_layer(dir: &Path) -> Result<bool, Box<dyn Error>> {
+    // Top to bottom, the order they are read in. The last is Hebrew.
+    let texts = [
+        "caf\u{e9}",
+        "\u{3a9}\u{2260}",
+        "\u{65e5}\u{672c}\u{8a9e}",
+        "\u{1f600}a\u{1d4b3}",
+        "\u{5e9}\u{5dc}\u{5d5}\u{5dd}",
+    ];
+    let words = texts
+        .iter()
+        .zip(0i64..)
+        .map(|(text, i)| PositionedWord {
+            text: text.to_string(),
+            bounds: Rect::new(12, 120 - 24 * i, 108, 132 - 24 * i),
+        })
+        .collect();
+    let layer = TextLayer { pages: vec![words] };
+    let cancel = AtomicBool::new(false);
+    let data = stamp_text_layer(&pdf("", ""), &layer, None, &Limits::default(), &cancel)?;
+    let file = dir.join("text-layer.pdf");
+    fs::write(&file, data)?;
+    let out = Command::new("pdftotext")
+        .args(["-enc", "UTF-8"])
+        .arg(&file)
+        .arg("-")
+        .output()?;
+    if !out.status.success() {
+        return Err(format!("pdftotext: {}", out.status).into());
+    }
+    // pdftotext brackets right-to-left runs in directional controls.
+    let text: String = String::from_utf8(out.stdout)?
+        .chars()
+        .filter(|c| !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'))
+        .collect();
+    let got: Vec<&str> = text.split_whitespace().collect();
+    let ok = got == texts;
+    println!(
+        "{} text-layer: {got:?}, want {texts:?}",
+        if ok { "ok  " } else { "FAIL" }
+    );
+    Ok(ok)
+}
+
 fn main() -> Result<ExitCode, Box<dyn Error>> {
     self_check();
     let dir = std::env::args_os()
@@ -1326,6 +1372,11 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         });
         failed += usize::from(!ok);
     }
+    let ok = text_layer(dir).unwrap_or_else(|e| {
+        println!("FAIL text-layer: {e}");
+        false
+    });
+    failed += usize::from(!ok);
     println!("{failed} failed");
     Ok(if failed == 0 {
         ExitCode::SUCCESS

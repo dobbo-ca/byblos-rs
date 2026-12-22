@@ -123,6 +123,10 @@ difference below says otherwise.
 - **`Document::flatten_page` has no Go counterpart.** It draws all of a page or returns
   `Error::Unrenderable` with the reason; `render_page` keeps Go's skipping. The code is
   `src/render/archival`, and `max_raster_work` is its cap.
+- **The text layer takes any Unicode text.** Go's `StampTextLayer` refuses every rune outside
+  printable ASCII; `stamp_text_layer` refuses only control characters
+  ([decisions/unicode-text-layer.md](decisions/unicode-text-layer.md)). An ASCII-only layer is
+  written as Go writes it.
 
 ## Not checked yet
 
