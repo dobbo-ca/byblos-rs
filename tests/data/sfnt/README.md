@@ -6,4 +6,5 @@ Fixtures of the sfnt port (src/render/sfnt/tests.rs).
   `font/gofont/ttfs` (the Go fonts, Bigelow & Holmes, BSD-3-Clause).
 - `glyphless.ttf`: byblos `internal/glyphless/glyphless.ttf`, the font of the OCR text layer.
 
-The Liberation fonts byblos renders with are read from `src/render/fonts/`.
+The substitute faces byblos-rs renders with (`src/render/fonts/`) are tested in
+`src/render/substitute.rs`.

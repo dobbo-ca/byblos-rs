@@ -744,3 +744,37 @@ fn resolve_font_charges_program_bytes_per_aliased_name() {
         calls.get()
     );
 }
+
+// A standard-14 font with no program and no /Widths draws with its substitute face and advances
+// by that face's widths, the WinAnsi codes above 0x7f included (0x93 is quotedblleft).
+#[test]
+fn substitute_face_inks_and_advances() {
+    for base in [
+        "Helvetica",
+        "Times-Roman",
+        "Courier",
+        "Symbol",
+        "ZapfDingbats",
+    ] {
+        let lim = Limits::default();
+        let mut f = fonts_for(Font {
+            base_font: base.as_bytes().to_vec(),
+            ..Font::default()
+        });
+        let src = "BT /F1 40 Tf 1 0 0 1 10 40 Tm (A) Tj ET";
+        let img = render_text(src, BOX100, Some(&mut f), &lim).unwrap();
+        let inked = (0..100).any(|y| (0..100).any(|x| img.pixel(x, y).unwrap()[0] == 0));
+        assert!(inked, "{base}: nothing drawn");
+    }
+    let lim = Limits::default();
+    let mut f = |_: &[u8]| {
+        Some(Font {
+            base_font: b"Helvetica".to_vec(),
+            ..Font::default()
+        })
+    };
+    let mut r = Renderer::new(&lim, small_canvas(&lim), None, Some(&mut f));
+    let font = r.resolve_font(b"F1").unwrap();
+    assert_eq!(font.w0(b'A'), 0.667);
+    assert_eq!(font.w0(0x93), 0.333);
+}

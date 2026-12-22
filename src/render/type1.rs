@@ -302,9 +302,9 @@ pub fn t1_parse_charstrings(d: &[u8], len_iv: usize) -> HashMap<Vec<u8>, Option<
     glyphs
 }
 
-/// `t1StdNames`: the Standard Encoding glyph name per SID, the same SID space `cff_standard_sid`
-/// maps codes into.
-const T1_STD_NAMES: &str = ".notdef
+/// `t1StdNames`: the CFF standard string per SID, the same SID space `cff_standard_sid`
+/// maps codes into (up to SID 149); the rest, through 228, name the accented letters.
+pub(super) const T1_STD_NAMES: &str = ".notdef
 	space exclam quotedbl numbersign dollar percent ampersand quoteright
 	parenleft parenright asterisk plus comma hyphen period slash
 	zero one two three four five six seven eight nine
@@ -320,7 +320,15 @@ const T1_STD_NAMES: &str = ".notdef
 	perthousand questiondown grave acute circumflex tilde macron breve
 	dotaccent dieresis ring cedilla hungarumlaut ogonek caron emdash
 	AE ordfeminine Lslash Oslash OE ordmasculine ae dotlessi lslash oslash
-	oe germandbls";
+	oe germandbls
+	onesuperior logicalnot mu trademark Eth onehalf plusminus Thorn onequarter divide brokenbar
+	degree thorn threequarters twosuperior registered minus eth multiply threesuperior copyright
+	Aacute Acircumflex Adieresis Agrave Aring Atilde Ccedilla Eacute Ecircumflex Edieresis Egrave
+	Iacute Icircumflex Idieresis Igrave Ntilde Oacute Ocircumflex Odieresis Ograve Otilde Scaron
+	Uacute Ucircumflex Udieresis Ugrave Yacute Ydieresis Zcaron aacute acircumflex adieresis
+	agrave aring atilde ccedilla eacute ecircumflex edieresis egrave iacute icircumflex idieresis
+	igrave ntilde oacute ocircumflex odieresis ograve otilde scaron uacute ucircumflex udieresis
+	ugrave yacute ydieresis zcaron";
 
 /// `t1StdEncoding`: the code -> glyph-name table of the Standard Encoding.
 pub fn t1_std_encoding() -> [Vec<u8>; 256] {

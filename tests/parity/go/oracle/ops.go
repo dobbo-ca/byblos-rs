@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/dobbo-ca/byblos"
+	"github.com/dobbo-ca/byblos/internal/render"
 )
 
 // baseLim is the Limits of every operation without the `-tight` suffix: byblos's defaults, except
@@ -224,7 +225,12 @@ func opRecord(in *input, lim byblos.Limits) ([]byte, error) {
 }
 
 func opRender(in *input, lim byblos.Limits) ([]byte, error) {
+	render.Substituted = false
 	img, err := byblos.RenderPageLimits(context.Background(), reader(in), 1, 400, lim)
+	if render.Substituted {
+		// Drawn without byblos-rs's substitute faces: diff.sh skips this input's render.
+		return []byte("substituted\n"), nil
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -12,6 +12,7 @@
 //! a refusal degrades to `None` (widths-only) as every other refusal does.
 
 use super::glyf::{be16, be32};
+use super::type1::T1_STD_NAMES;
 use std::collections::HashMap;
 
 /// `maxCharstringWork`: bounds the charstring bytes one glyph's outline may execute, subr
@@ -791,6 +792,71 @@ impl<'a> CffProgram<'a> {
         true // stream ran out: sfnt's run loop ends here too
     }
 
+    /// The charstring's width: the extra first operand of its first stack-clearing operator
+    /// (5177.Type2.pdf 3.1), or `None` when it has none. Only for a glyph [`Self::gate_work`]
+    /// has passed, which bounds the bytes run here.
+    fn width_operand(&self, cs: &'a [u8]) -> Option<i32> {
+        let mut args: Vec<i32> = Vec::new();
+        let mut call: Vec<&'a [u8]> = Vec::new();
+        let mut ins = cs;
+        while args.len() <= 48 {
+            let (&b, rest) = ins.split_first()?;
+            ins = rest;
+            let next = i32::from(rest.first().copied().unwrap_or(0));
+            let has_width = match b {
+                28 => {
+                    let v = rest.get(..2)?;
+                    args.push(i32::from(i16::from_be_bytes([v[0], v[1]])));
+                    ins = rest.get(2..)?;
+                    continue;
+                }
+                32..=246 => {
+                    args.push(i32::from(b) - 139);
+                    continue;
+                }
+                247..=254 => {
+                    args.push(if b <= 250 {
+                        i32::from(b - 247) * 256 + next + 108
+                    } else {
+                        -i32::from(b - 251) * 256 - next - 108
+                    });
+                    ins = rest.get(1..)?;
+                    continue;
+                }
+                255 => {
+                    args.push(0); // 16.16 fixed: never a width
+                    ins = rest.get(4..)?;
+                    continue;
+                }
+                10 | 29 => {
+                    let subrs = if b == 29 { &self.gsubrs } else { &self.lsubrs };
+                    let idx = args.pop()?.checked_add(cff_subr_bias(subrs.len()))?;
+                    if call.len() == 10 {
+                        return None;
+                    }
+                    call.push(ins);
+                    ins = *subrs.get(usize::try_from(idx).ok()?)?;
+                    continue;
+                }
+                11 => {
+                    ins = call.pop()?;
+                    continue;
+                }
+                // stems and masks
+                1 | 3 | 18 | 19 | 20 | 23 => args.len() % 2 == 1,
+                // rmoveto
+                21 => args.len() > 2,
+                // vmoveto hmoveto
+                4 | 22 => args.len() > 1,
+                // endchar
+                14 => args.len() == 1 || args.len() == 5,
+                _ => false,
+            };
+            return args.first().copied().filter(|_| has_width);
+        }
+        None
+    }
+
     /// `cffGateWork`: walks every reachable glyph (the synthetic cmap's 256 codes, or for a
     /// CID-keyed font all of them) and returns the work charged per GID; `None` means a glyph
     /// tripped `max_work` or a CID font tripped the whole-font cap. GID 0 is never reached. A
@@ -938,6 +1004,88 @@ pub fn cff_to_sfnt_with_budget(p: &[u8], max_work: i64) -> Option<CffSfnt> {
         otf,
         gate_work,
         cid2gid: c.cid2gid,
+    })
+}
+
+/// A bare CFF wrapped for sfnt with its codes mapped to glyphs by name, not by its own encoding.
+#[derive(Debug, Clone)]
+pub struct NamedCff {
+    pub sfnt: CffSfnt,
+    /// Code to GID; 0 where the table has no name or the font no such glyph.
+    pub code2gid: [u16; 256],
+    /// Code to advance width in font units, from the charstring unless overridden; 0 where there
+    /// is no glyph.
+    pub advance: [f64; 256],
+}
+
+/// [`cff_to_sfnt`] for a substitute face: `names` gives the glyph name of each code, `widths`
+/// the codes whose advance replaces the charstring's (thousandths of an em), and the
+/// work gate walks those glyphs. `None` as there, and for a CID-keyed program.
+pub fn cff_to_sfnt_named(p: &[u8], names: &[(u8, &str)], widths: &[(u8, f64)]) -> Option<NamedCff> {
+    let mut c = parse_cff(p)?;
+    if c.cid2gid.is_some() {
+        return None;
+    }
+    let (_, pos) = cff_index(p, usize::from(*p.get(2)?))?; // Name INDEX
+    let (tops, pos) = cff_index(p, pos)?;
+    let (strings, _) = cff_index(p, pos)?;
+    let top = cff_dict(tops.first()?)?;
+    let charset_off = match top.get(&15) {
+        Some(v) => dict_offset(v, p.len())?,
+        None => 0,
+    };
+    let sids = cff_charset_sids(p, charset_off, c.charstrings.len())?;
+    let standard: Vec<&str> = T1_STD_NAMES.split_whitespace().collect();
+    let mut by_name: HashMap<&[u8], u16> = HashMap::new();
+    for (gid, &sid) in sids.iter().enumerate() {
+        // SIDs from 391 name the String INDEX (5176.CFF.pdf Appendix A).
+        let name = match usize::from(sid).checked_sub(391) {
+            Some(i) => strings.get(i).copied(),
+            None => standard.get(usize::from(sid)).map(|n| n.as_bytes()),
+        };
+        if let (Some(name), Ok(gid)) = (name, u16::try_from(gid)) {
+            by_name.insert(name, gid);
+        }
+    }
+    c.code2gid = [0; 256];
+    for &(code, name) in names {
+        c.code2gid[usize::from(code)] = by_name.get(name.as_bytes()).copied().unwrap_or(0);
+    }
+
+    let gate_work = c.gate_work(MAX_CHARSTRING_WORK)?;
+    let otf = cff_wrap_sfnt(p, c.charstrings.len(), c.upem, &c.code2gid)?;
+
+    // Private DICT: defaultWidthX (20) and nominalWidthX (21).
+    let &[size, off] = top.get(&18)?.as_slice() else {
+        return None;
+    };
+    let size = dict_offset(&[size], p.len())?;
+    let off = dict_offset(&[off], p.len())?;
+    let private = cff_dict(p.get(off..off.checked_add(size)?)?)?;
+    let operand = |op: i32| private.get(&op).and_then(|v| v.first()).copied();
+    let default_width = operand(20).unwrap_or(0.0);
+    let nominal_width = operand(21).unwrap_or(0.0);
+    let mut advance = [0.0; 256];
+    for (slot, &gid) in advance.iter_mut().zip(&c.code2gid) {
+        if gid != 0
+            && let Some(&cs) = c.charstrings.get(usize::from(gid))
+        {
+            *slot = c
+                .width_operand(cs)
+                .map_or(default_width, |w| nominal_width + f64::from(w));
+        }
+    }
+    for &(code, w) in widths {
+        advance[usize::from(code)] = w;
+    }
+    Some(NamedCff {
+        code2gid: c.code2gid,
+        advance,
+        sfnt: CffSfnt {
+            otf,
+            gate_work,
+            cid2gid: None,
+        },
     })
 }
 

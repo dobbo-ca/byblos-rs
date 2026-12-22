@@ -8,7 +8,8 @@
 # Known gaps: an output file named in known-gaps.txt (one name per line, # comments; each line
 # says which docs/needs-from-pdf-rs.md item it waits for) may differ and is only counted. A listed
 # file that exists on either side and is now equal fails the run ("gap fixed"), so the list stays
-# exact. Before the samples, every differing file name is printed once.
+# exact. Before the samples, every differing file name is printed once. A render or render-tight
+# input whose Go .out is the line "substituted" is not compared.
 set -eu
 export LC_ALL=C
 [ $# -eq 2 ] || { echo "usage: diff.sh <go-out> <rust-out>" >&2; exit 2; }
@@ -43,6 +44,26 @@ for op in $list; do
   n=$(wc -l <"$t/go" | tr -d ' ')
   if [ "$n" -eq 0 ] && [ "${DIFF_ALLOW_EMPTY:-}" != 1 ]; then
     echo "$op: no Go outputs" | tee -a "$t/bad"
+  fi
+  # A render the Go side drew with a substitute face is not comparable (docs/parity.md): drop both
+  # sides' outputs for that input.
+  : >"$t/skip"
+  case $op in
+  render | render-tight)
+    while IFS= read -r f; do
+      if [ "$(head -c 32 "$go/$f")" = substituted ]; then
+        printf '%s\n%s\n' "${f%.*}.out" "${f%.*}.err" >>"$t/skip"
+      fi
+    done <"$t/go"
+    ;;
+  esac
+  if [ -s "$t/skip" ]; then
+    for side in go rs; do
+      grep -vxFf "$t/skip" "$t/$side" >"$t/$side.kept" || true
+      mv "$t/$side.kept" "$t/$side"
+    done
+    echo "$op: $(($(wc -l <"$t/skip") / 2)) inputs with a substitute face not compared"
+    sed -n "s/\.out$//p" "$t/skip" | sed "s/^/  not compared: /"
   fi
   : >"$t/bad.$op"
   comm -3 "$t/go" "$t/rs" | tr -d '\t' >>"$t/bad.$op" || true

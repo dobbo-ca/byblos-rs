@@ -7,9 +7,10 @@ ported. This page is the spec of the Go side: `examples/oracle` (Rust) writes th
 ```
 tests/parity/go/upstream/   byblos non-test sources at 086b88b: the root package and
                             internal/{content,corpus,dct,glyphless,jbig2,limits,linearize,
-                            pdfbuild,pdfdoc,render}, go.mod, go.sum, LICENSE, NOTICE. Verbatim
+                            pdfbuild,pdfdoc,render}, go.mod, go.sum, LICENSE, NOTICE. Verbatim,
+                            except that render/fonts is not vendored (see Substitute fonts)
 tests/parity/go/deps/       vendored modules, each with its licence (see Vendoring)
-tests/parity/go/patches/    byblos-determinism.patch, pdf-go-determinism.patch
+tests/parity/go/patches/    byblos-determinism.patch, byblos-substitute.patch, pdf-go-determinism.patch
 tests/parity/go/oracle/     main.go errclass.go format.go ops.go ops_content.go gen.go, go.mod
 tests/parity/go/build.sh    copies, patches, builds offline
 tests/parity/ops.txt        the operations that are compared (one op token per line, # comments)
@@ -134,6 +135,16 @@ Every op the oracles write is enabled. `transcode`, `transcode-tight` (Flate lev
 `quantize-png-2`, `quantize-png-16`, `quantize-png-256`, `quantize-indexed-16` (level 9, with the
 IDAT chunks cut by Go's 32 KiB `bufio.Writer`) match byte for byte with pdf-rs's
 `goflate::ZlibWriter` ([needs-from-pdf-rs.md](needs-from-pdf-rs.md) 2.1).
+
+## Substitute fonts
+
+byblos-rs does not ship Go's substitute faces
+([decisions/foxit-substitute-fonts.md](decisions/foxit-substitute-fonts.md)), so
+`byblos-substitute.patch` removes them from the Go oracle and sets `render.Substituted` when a
+page resolves a font with no embedded program. For such an input the oracle writes the line
+`substituted` as the `render` / `render-tight` output, and `diff.sh` does not compare that
+input's render (it prints the count per op). Every other render is compared as before. The
+`render` benchmark of such an input is not like for like: Go draws no glyphs for it.
 
 ## Limits
 
