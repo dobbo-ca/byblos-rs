@@ -53,7 +53,10 @@ CalGray and CalRGB mask groups, which ISO 32000-1 11.5.3 would compute from Y. T
 choice that matches common renderers.
 
 The `tiling-*` fixtures fill, stroke and show text with cells whose sides are whole pixels at 150
-dpi, and with one that is turned. The place of a tile is rounded to a whole pixel here, and other
-renderers scale the cell instead, so a cell of another size would compare two ways to round. The
+dpi. The edges of what is painted cross the middle of a square, because the reference can place a
+tile one pixel off. The place of a tile is rounded to a whole pixel here, and other renderers scale
+the cell instead, so a cell of another size would compare two ways to round. For the same reason no
+page has a cell that is turned: the reference puts its tiles some pixels off their exact places, and
+unit tests check the places. The
 `shading-*` fixtures paint each type of shading once with `sh`, and one as a pattern. The colours of
 a mesh go through a function, and no shading starts or ends in white, so that its edges are ink.

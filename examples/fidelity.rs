@@ -270,22 +270,19 @@ const FIXTURES: &[(&str, &str)] = &[
     ),
     ("mask-transfer", "/TURNED gs 0 0.4 0.8 rg 0 0 144 144 re f"),
     ("mask-alpha", "/ALPHA gs q 120 0 0 120 12 12 cm /RGB Do Q"),
-    // The patterns and the shadings are those of `patterns`. The sides of a cell are whole pixels.
+    // The patterns and the shadings are those of `patterns`. The sides of a cell are whole pixels,
+    // and the edges of what is painted cross the middle of a square.
     (
         "tiling-coloured",
-        "/Pattern cs /TILES scn 12 12 120 120 re f",
+        "/Pattern cs /TILES scn 18 18 108 108 re f",
     ),
     (
         "tiling-uncoloured",
         "/DYED cs 0 0.4 0.8 /SHAPE scn 12 12 120 120 re f",
     ),
     (
-        "tiling-turned",
-        "/Pattern cs /TURNED scn 12 12 120 120 re f",
-    ),
-    (
         "tiling-stroke",
-        "/Pattern CS /TILES SCN 40 w 32 32 80 80 re S",
+        "/Pattern CS /TILES SCN 28 w 32 32 80 80 re S",
     ),
     (
         "tiling-text",
@@ -900,10 +897,8 @@ fn patterns(first: usize, mix: usize) -> (String, String, Vec<String>) {
         ("COONS", coons),
         ("TENSOR", tensor),
     ];
-    let turned = "/PaintType 1 /Matrix [0.866 0.5 -0.5 0.866 0 0]";
     let patterns = [
         ("TILES", cell("/PaintType 1", TILE)),
-        ("TURNED", cell(turned, TILE)),
         ("SHAPE", cell("/PaintType 2", "4 4 16 16 re f")),
         // Of /AXIAL.
         (
