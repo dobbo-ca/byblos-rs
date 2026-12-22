@@ -38,3 +38,9 @@ The `space-*` fixtures paint three colours in each colour space that is not a de
 Separation and DeviceN spaces with a function of each type. The calibrated spaces have gammas and
 primaries close to those of sRGB, because not every renderer looks at them. An ICC profile has no
 fixture: `flatten_page` does not read it, and a reference that does would compare two profiles.
+
+The `blend-*` fixtures paint a bar in each blend mode over three opaque colours. None blends with
+bare paper: the page is an isolated group (ISO 32000-1 11.4.7), so nothing is there to blend with,
+while a renderer that starts from a white canvas blends with white. Unit tests assert our side.
+The `group-*` fixtures paint a group at a half, isolated and not, and the `mask-*` ones paint
+through a soft mask of each kind.

@@ -235,6 +235,38 @@ const FIXTURES: &[(&str, &str)] = &[
         "alpha-text",
         "/HALF gs BT /SANS 48 Tf 12 84 Td (Ag&) Tj 0 -60 Td (Rq8) Tj ET",
     ),
+    // A bar in each blend mode over the three of /BARS, and never over bare paper.
+    (
+        "blend-darker",
+        "/BARS Do 0.3 0.5 0.6 rg /Multiply gs 12 102 120 24 re f /Darken gs 12 72 120 24 re f \
+         /ColorBurn gs 12 42 120 24 re f /Overlay gs 12 12 120 24 re f",
+    ),
+    (
+        "blend-lighter",
+        "/BARS Do 0.3 0.5 0.6 rg /Screen gs 12 102 120 24 re f /Lighten gs 12 72 120 24 re f \
+         /ColorDodge gs 12 42 120 24 re f /HardLight gs 12 12 120 24 re f",
+    ),
+    (
+        "blend-contrast",
+        "/BARS Do 0.3 0.5 0.6 rg /SoftLight gs 12 102 120 24 re f \
+         /Difference gs 12 72 120 24 re f /Exclusion gs 12 42 120 24 re f",
+    ),
+    (
+        "blend-colour",
+        "/BARS Do 0.3 0.5 0.6 rg /Hue gs 12 102 120 24 re f /Saturation gs 12 72 120 24 re f \
+         /Color gs 12 42 120 24 re f /Luminosity gs 12 12 120 24 re f",
+    ),
+    ("group-half", "/BARS Do /HALF gs /PAIR Do"),
+    ("group-multiply", "/BARS Do /Multiply gs /PAIR Do"),
+    ("group-isolated", "/BARS Do /HALF gs /LONE Do"),
+    ("group-not-isolated", "/BARS Do /HALF gs /SEES Do"),
+    // The group of the masks is /STEPS.
+    (
+        "mask-luminosity",
+        "/LUMINOUS gs 0 0.4 0.8 rg 0 0 144 144 re f",
+    ),
+    ("mask-transfer", "/TURNED gs 0 0.4 0.8 rg 0 0 144 144 re f"),
+    ("mask-alpha", "/ALPHA gs q 120 0 0 120 12 12 cm /RGB Do Q"),
     ("annot-fitted", "0.5 g 10 10 30 30 re f"),
     ("annot-turned", "0.5 g 10 10 60 30 re f"),
     ("annot-states", "0.5 g 64 64 16 16 re f"),
@@ -781,6 +813,41 @@ fn color_spaces(first: usize) -> (String, [String; 2]) {
     (spaces, [ramp, mix])
 }
 
+/// The graphics states every fixture can use: a half, each blend mode by its name and the soft
+/// masks, whose group is object `group`.
+fn graphics_states(group: usize) -> String {
+    const MODES: &str = "Multiply Screen Overlay Darken Lighten ColorDodge ColorBurn HardLight \
+                         SoftLight Difference Exclusion Hue Saturation Color Luminosity";
+    let mut states = "/HALF << /ca 0.5 /CA 0.5 >>".to_string();
+    for mode in MODES.split_whitespace() {
+        states += &format!(" /{mode} << /BM /{mode} >>");
+    }
+    let invert = "/TR << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>";
+    for (name, kind, entries) in [
+        ("LUMINOUS", "Luminosity", "/BC [0.25 0.25 0.25]"),
+        ("TURNED", "Luminosity", invert),
+        ("ALPHA", "Alpha", ""),
+    ] {
+        let mask = format!("<< /S /{kind} /G {group} 0 R {entries} >>");
+        states += &format!(" /{name} << /SMask {mask} >>");
+    }
+    states
+}
+
+/// A form of the whole page: a transparency group when `group` has its entries.
+fn page_form(group: &str, content: &str) -> String {
+    let group = match group {
+        "" => String::new(),
+        entries => format!("/Group << /S /Transparency /CS /DeviceRGB {entries} >>"),
+    };
+    let dict = format!(
+        "/Type /XObject /Subtype /Form /BBox [0 0 {SIDE} {SIDE}] {group} \
+         /Resources << /ExtGState << /HALF << /ca 0.5 /CA 0.5 >> \
+         /Multiply << /BM /Multiply >> >> >>"
+    );
+    stream(&dict, content)
+}
+
 /// An image XObject of `side` by `side`, its data in ASCIIHex before any of `filters`.
 fn image(side: usize, filters: &str, dict: &str, data: &[u8]) -> String {
     let dict = format!(
@@ -790,10 +857,12 @@ fn image(side: usize, filters: &str, dict: &str, data: &[u8]) -> String {
     stream(&dict, &hex(data))
 }
 
-/// The images every fixture can draw, by name. The first is object 6, the next 7, and so on.
+/// The images and forms every fixture can draw, by name. The first is object 6, the next 7, and so
+/// on.
 fn images() -> Vec<(&'static str, String)> {
     const GRAY: &str = "/ColorSpace /DeviceGray /BitsPerComponent 8";
     const RGB: &str = "/ColorSpace /DeviceRGB /BitsPerComponent 8";
+    const MULTIPLY: &str = "/Multiply gs 0.3 0.5 0.6 rg 24 24 96 96 re f";
     let gray = pack(8, 8, 1, |q, _| [0, 80, 160, 255][q]);
     // Red, green, blue and white.
     let rgb = pack(8, 8, 3, |q, c| if q == 3 || q == c { 255 } else { 0 });
@@ -875,6 +944,30 @@ fn images() -> Vec<(&'static str, String)> {
                 &lab,
             ),
         ),
+        (
+            "BARS",
+            page_form(
+                "",
+                "0.9 0.3 0.2 rg 12 12 40 120 re f 0.2 0.6 0.9 rg 52 12 40 120 re f \
+                 0.5 g 92 12 40 120 re f",
+            ),
+        ),
+        (
+            "PAIR",
+            page_form(
+                "/I false",
+                "0 g 24 24 60 60 re f 0.9 0 0 rg 60 60 60 60 re f",
+            ),
+        ),
+        ("LONE", page_form("/I true", MULTIPLY)),
+        ("SEES", page_form("/I false", MULTIPLY)),
+        (
+            "STEPS",
+            page_form(
+                "/I true",
+                "1 g 10 10 40 120 re f 0.7 g 55 10 40 120 re f /HALF gs 1 g 100 10 40 120 re f",
+            ),
+        ),
     ]
 }
 
@@ -914,13 +1007,15 @@ fn pdf(content: &str, annots: &str) -> Vec<u8> {
     font_names += &names;
     font_objects.extend(composite);
     let (spaces, functions) = color_spaces(6 + images.len() + font_objects.len());
+    let steps = images.iter().position(|(name, _)| *name == "STEPS");
+    let states = graphics_states(6 + steps.expect("the group of the masks"));
     let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
         format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {SIDE} {SIDE}] /Annots [{annots}] \
              /Resources << /XObject << {resources} >> /Font << {font_names} >> \
-             /ExtGState << /HALF << /ca 0.5 /CA 0.5 >> >> /ColorSpace << {spaces} >> >> \
+             /ExtGState << {states} >> /ColorSpace << {spaces} >> >> \
              /Contents 4 0 R >>"
         ),
         stream("", content),

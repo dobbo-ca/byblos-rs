@@ -1,0 +1,72 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Group << /S /Transparency /CS /DeviceRGB /I true >> /Resources << /XObject << /PAIR 5 0 R /LONE 6 0 R /TWO 7 0 R /I 9 0 R >> /ExtGState << /O << /ca 1 /CA 1 /BM /Normal /SMask /None >> /H << /ca 0.5 /CA 0.25 >> /MUL << /BM /Multiply >> /DIF << /BM [/New /Difference] >> /SOFT << /BM /SoftLight >> /BURN << /BM /ColorBurn >> /DODGE << /BM /ColorDodge >> /HUE << /BM /Hue >> /LUM << /BM /Luminosity >> /ML << /SMask << /Type /Mask /S /Luminosity /G 8 0 R /BC [0.25] /TR 10 0 R >> >> /MA << /SMask << /S /Alpha /G 8 0 R >> >> >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<<  /Length 551 >>
+stream
+0.2 0.6 0.8 rg 50 550 500 200 re f 0.9 0.4 0.2 rg 0.9 0.4 0.2 RG
+/MUL gs 60 700 80 40 re f /DIF gs 150 700 80 40 re f /SOFT gs 240 700 80 40 re f /BURN gs 330 700 80 40 re f
+/DODGE gs 420 700 80 40 re f /HUE gs 60 640 80 40 re f /LUM gs 150 640 80 40 re B /O gs
+q 1 0 0 1 50 550 cm /H gs /PAIR Do Q q 1 0 0 1 250 550 cm /MUL gs /H gs /LONE Do Q q 1 0 0 1 400 550 cm /TWO Do Q
+q 1 0 0 1 50 300 cm /ML gs 0 0 200 200 re f Q q 1 0 0 1 300 300 cm /MA gs 200 0 0 200 0 0 cm /I Do Q
+q 100 100 m 300 100 l 200 250 l h W n 1 0 0 1 100 100 cm /ML gs /PAIR Do Q
+endstream
+endobj
+5 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 80] /Group << /S /Transparency >> /Length 50 >>
+stream
+0 g 0 0 60 60 re f /H gs 1 0 0 rg 30 20 70 60 re f
+endstream
+endobj
+6 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 80] /Group << /S /Transparency /I true >> /Length 61 >>
+stream
+0.5 g 0 0 100 80 re f /DIF gs 0.8 0.3 0.3 rg 20 20 60 40 re f
+endstream
+endobj
+7 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 80] /Group << /S /Transparency /I true /K false >> /Length 65 >>
+stream
+0.7 g 0 0 50 80 re f /H gs /MUL gs /PAIR Do /O gs /MA gs /LONE Do
+endstream
+endobj
+8 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 200] /Group << /S /Transparency /CS /DeviceGray /I true >> /Length 51 >>
+stream
+1 g 20 20 80 160 re f /H gs 0.8 g 80 60 100 80 re f
+endstream
+endobj
+9 0 obj
+<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 /ColorSpace /DeviceRGB /Filter /ASCIIHexDecode /Length 28 >>
+stream
+FF0000 00FF00 0000FF 808080>
+endstream
+endobj
+10 0 obj
+<< /FunctionType 2 /Domain [0 1] /C0 [0.1] /C1 [0.9] /N 2 >>
+endobj
+xref
+0 11
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000732 00000 n 
+0000001335 00000 n 
+0000001514 00000 n 
+0000001712 00000 n 
+0000001923 00000 n 
+0000002128 00000 n 
+0000002323 00000 n 
+trailer
+<< /Size 11 /Root 1 0 R >>
+startxref
+2400
+%%EOF

@@ -330,7 +330,7 @@ fn cases() -> Vec<Case> {
     }
 
     // Fills, a clip mask and a form; strokes; images; text in simple and in composite fonts;
-    // alpha and annotations; and colour spaces, on pages `flatten_page` draws.
+    // alpha and annotations; colour spaces; and groups and masks, on pages `flatten_page` draws.
     for (name, seed) in [
         ("flatten_page", "fills"),
         ("flatten-strokes", "stroke"),
@@ -339,6 +339,7 @@ fn cases() -> Vec<Case> {
         ("flatten-cid", "cid"),
         ("flatten-annots", "annots"),
         ("flatten-colors", "colors"),
+        ("flatten-groups", "groups"),
     ] {
         let flat = Arc::new(fixture(&format!("../fuzz/seeds/flatten/{seed}.pdf")));
         v.push(Case {

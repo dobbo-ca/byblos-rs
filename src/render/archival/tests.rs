@@ -8,6 +8,7 @@ use crate::pdfdoc::tests::{stream_obj, strict_pdf};
 mod alpha;
 mod annots;
 mod colors;
+mod groups;
 mod images;
 
 const BLACK: [u8; 3] = [0, 0, 0];
@@ -449,7 +450,7 @@ fn unsupported_and_missing_resources_are_refused() {
         ),
         ("/ExtGState << /G << /ca (x) >> >>", "/G gs", "object"),
         (
-            "/ExtGState << /G << /BM /Multiply >> >>",
+            "/ExtGState << /G << /BM /Unknown >> >>",
             "/G gs",
             "blend-mode",
         ),

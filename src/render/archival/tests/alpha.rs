@@ -173,7 +173,7 @@ fn groups_under_alpha() {
         (plain, "", half.as_str(), Ok(HALF)),
         // A group starts with its own, and that for strokes is not the one it is painted with.
         (plain, "/S gs", LINE, Ok(BLACK)),
-        (plain, "/H gs", SQUARE, Err("transparency-group")),
+        (plain, "/H gs", SQUARE, Ok(HALF)),
         (knockout, "", SQUARE, Ok(BLACK)),
         (knockout, "", half.as_str(), Err("knockout-group")),
         ("/Group 7", "", SQUARE, Err("object")),

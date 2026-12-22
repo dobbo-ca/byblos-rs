@@ -9,6 +9,7 @@
 //!
 //! An image is decoded each time it is drawn. `Limits::max_raster_work` bounds the repeats.
 
+use super::blend::times;
 use super::color::device_space;
 use super::function::MAX_VALUES;
 use super::*;
@@ -530,21 +531,21 @@ impl Raster<'_> {
         }
 
         let soft = matches!(mask, Some((_, Role::Soft)));
-        if gs.knockout && (soft || gs.fill_alpha < u8::MAX) {
+        if gs.knockout && (soft || !gs.plain(gs.fill_alpha)) {
             return refuse("knockout-group");
         }
+        // The soft mask of an image overrides that of the graphics state (11.6.5.3).
+        let through = gs.mask.as_deref().filter(|_| !soft);
 
         let [r, g, b, _] = gs.fill.rgba;
         let (x0, y0, x1, y1) = place.clip.bounds();
         for y in y0..y1 {
             self.meter.charge(x1 - x0)?;
             let shown = place.clip.row(y, x0, x1);
-            let start = self.image.pix_offset(x0, y);
-            let Some(row) = start.and_then(|at| self.image.pix.get_mut(at..)) else {
+            let Some(mut row) = self.canvas.row(y, x0, x1, through) else {
                 return refuse("coordinate");
             };
-            let (pixels, _) = row.as_chunks_mut::<4>();
-            for (i, (p, x)) in pixels.iter_mut().zip(x0..x1).enumerate() {
+            for (i, x) in (x0..x1).enumerate() {
                 if shown.is_some_and(|on| on.get(i) != Some(&true)) {
                     continue;
                 }
@@ -556,8 +557,7 @@ impl Raster<'_> {
                         Some([v, ..]) => 255 - v,
                     },
                 };
-                let alpha = u32::from(alpha) * u32::from(gs.fill_alpha);
-                let alpha = ((alpha + 127) / 255) as u8;
+                let alpha = times(alpha, gs.fill_alpha);
                 if alpha == 0 {
                     continue;
                 }
@@ -568,7 +568,7 @@ impl Raster<'_> {
                 let Some(source) = source else {
                     continue;
                 };
-                mix(p, source, alpha);
+                row.put(i, source, alpha, gs.blend);
             }
         }
         Ok(())
