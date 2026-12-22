@@ -71,6 +71,8 @@ pub struct TextFont {
     cid_widths: Option<Arc<CidWidths>>,
     dw: f64,
     type0: bool,
+    /// The height of an em in text space at font size 1: 1, except in Type3.
+    em: f64,
     _held: Held,
 }
 
@@ -109,6 +111,11 @@ impl TextFont {
             }
             _ => false,
         }
+    }
+
+    /// The height of an em in text space units at font size 1.
+    pub fn em(&self) -> f64 {
+        self.em
     }
 
     /// The advance of `code` in ems (text space units at font size 1).
@@ -202,12 +209,16 @@ impl Doc {
             cid_widths: None,
             dw: 1000.0,
             type0: dict.name_entry(b"Subtype") == Some(b"Type0".as_slice()),
+            em: 1.0,
             _held: held,
         };
         if font.type0 {
             self.composite(&dict, &mut font)?;
         } else {
             self.simple(&dict, &mut font, cancel)?;
+        }
+        if dict.name_entry(b"Subtype") == Some(b"Type3".as_slice()) {
+            font.em = self.type3_em(&dict, &font.advances);
         }
         let font = Arc::new(font);
         // A synthetic id is never reused, so caching it would only hold memory.
@@ -395,6 +406,25 @@ impl Doc {
             })
             .collect();
         Ok(())
+    }
+
+    /// A Type3 glyph space has whatever unit `/FontMatrix` gives it, so its em is the height of
+    /// `/FontBBox` through that matrix, or the widest advance when the box is empty.
+    fn type3_em(&mut self, dict: &Dict, advances: &[f64]) -> f64 {
+        let matrix = self.number_array(dict, b"FontMatrix");
+        let scale = match matrix.as_deref() {
+            Some(&[_, _, c, d, ..]) => c.hypot(d),
+            _ => 0.001,
+        };
+        let height = match self.number_array(dict, b"FontBBox").as_deref() {
+            Some(&[_, lly, _, ury]) => (ury - lly).abs() * scale,
+            _ => 0.0,
+        };
+        let widest = advances.iter().fold(0.0, |m: f64, w| m.max(w.abs()));
+        [height, widest]
+            .into_iter()
+            .find(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(1.0)
     }
 
     /// The encoding the embedded Type 1 or CFF program declares.

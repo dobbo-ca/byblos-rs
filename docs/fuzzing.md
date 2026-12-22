@@ -49,6 +49,7 @@ build-and-inspect helper.
 | `build_from_pages` | `editpages::build_from_pages` over one fuzzed source, pages 2 and 1; rotate and straighten from the last two bytes | |
 | `provenance` | `read_provenance` and `record_extraction` | |
 | `tounicode` | `text::cmap::CMap::parse`, then `lookup` and `code_len` of codes taken from the input | |
+| `text` | `text::extract_text` | asserts at most 32 MiB of text |
 
 Left out of scope.md section 7: nothing is dropped; `stamp`, `replace_images`, `build_from_pages` and `provenance` cover the untrusted-PDF entry points beyond it. `xmp` fuzzes the public `go::xml::Decoder` and
 reaches the XMP rule (`xmp_normal`, private to `embed`) through `exif_orientation`. The `render`
@@ -82,6 +83,7 @@ Seeds are `tests/fuzz/seeds/<target>/` (committed). Where they come from:
 | `tounicode` | a CMap by hand |
 | `flatten` | PDFs by hand: fills, strokes, images, text in simple and in composite fonts, annotations with alpha, colour spaces, blend modes with groups and soft masks, patterns with shadings, Type 3 fonts with stroked and clipping text, and optional content |
 | `pdf_function` | functions of each type by hand, in the input layout of the target |
+| `text` | a form with a direct font dictionary drawn 4096 times; `tests/data/text` comes in through `seeds/data` |
 | `sfnt` | the small fonts in `tests/data/sfnt` |
 | `cff`, `type1` | CFF programs from the corpus PDFs; a Type 1 program built by hand (raw and PFB) |
 | `inspect`, `extract`, `open_document`, `render`, `optimize`, `stamp`, `replace_images`, `provenance`, `decrypt` | PDFs of at most 120 KB from `tests/data/real`, `straighten` and `encrypt-census` (`stamp` etc. start from `test.pdf`; `decrypt` has the two `encrypt-census` files; `stamp` and `build_from_pages` also from the multi-page `bookletTestA6.pdf` and `zineTest.pdf`, because both targets ask for page 2) |

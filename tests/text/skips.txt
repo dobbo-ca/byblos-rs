@@ -1,0 +1,2 @@
+# Known differences from pdftotext: one file name of tests/data/text per line, a space, and the
+# reason.

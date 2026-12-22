@@ -46,6 +46,19 @@ RUN --mount=type=cache,id=byblos-target,target=/src/target \
 RUN --mount=type=cache,id=byblos-target,target=/src/target \
     find src examples tests -name "*.rs" -exec touch {} + && cargo build --locked --release --target aarch64-unknown-linux-gnu
 
+# Text extraction against `pdftotext`, a test tool that is run and never linked (tests/text/compare.sh).
+FROM toolchain AS text-tools
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
+
+FROM text-tools AS text-parity
+COPY --from=deps /usr/local/cargo/registry /usr/local/cargo/registry
+COPY --from=deps /usr/local/cargo/git /usr/local/cargo/git
+ENV CARGO_NET_OFFLINE=true
+COPY . .
+RUN --mount=type=cache,id=byblos-target,target=/src/target \
+    find src examples tests -name "*.rs" -exec touch {} + && cargo build --locked --release --example text \
+    && sh tests/text/compare.sh target/release/examples/text tests/data/text
+
 # aarch64 tests, native on ubuntu-24.04-arm. byblos has no SIMD of its own: what is
 # aarch64-specific is the NEON code of deflate-rs (adler32) and jpeg-rs, reached through the
 # library's tests.

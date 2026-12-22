@@ -229,7 +229,7 @@ pub(crate) fn inspect_doc(doc: &mut Doc, cancel: &AtomicBool) -> Result<Document
 
 /// `defaultWalkCap`: whether `err` is a content-walk nesting cap the caller left at its
 /// default, which is the field being `<= 0` (`Limits::default()` leaves these three at 0).
-fn default_walk_cap(err: &Error, l: &Limits) -> bool {
+pub(crate) fn default_walk_cap(err: &Error, l: &Limits) -> bool {
     let Error::Limit { name, .. } = err else {
         return false;
     };
