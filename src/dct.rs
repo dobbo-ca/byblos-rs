@@ -77,7 +77,8 @@ pub fn parse(data: &[u8]) -> Option<Frame> {
     None
 }
 
-fn count_sos(b: &[u8]) -> usize {
+/// The SOS markers of a JPEG, one for each scan; a stray FFDA in a segment counts too.
+pub(crate) fn count_sos(b: &[u8]) -> usize {
     let mut n = 0;
     let mut i = 0;
     while i + 1 < b.len() {
@@ -88,6 +89,58 @@ fn count_sos(b: &[u8]) -> usize {
         i += 1;
     }
     n
+}
+
+/// Whether every component of the frame is in a scan (of a progressive one, in a first scan of its
+/// DC coefficients), and whether a restart interval is set.
+pub(crate) fn coverage(data: &[u8]) -> (bool, bool) {
+    let (mut ids, mut scanned) = ([0u8; 4], [false; 4]);
+    let (mut n, mut progressive, mut restarts) = (0, false, false);
+    let mut i = 2;
+    // Entropy data is walked through: an FF in it is followed by 0 or by a restart marker.
+    while let Some(&[ff, m]) = data.get(i..i + 2) {
+        if ff != 0xFF || m == 0xFF || m == 0 {
+            i += 1;
+            continue;
+        }
+        if m == 0x01 || (0xD0..=0xD8).contains(&m) {
+            i += 2;
+            continue;
+        }
+        if m == 0xD9 {
+            break;
+        }
+        let Some(&[a, b]) = data.get(i + 2..i + 4) else {
+            break;
+        };
+        let end = i + 2 + usize::from(u16::from_be_bytes([a, b]));
+        let segment = data.get(i + 4..end).unwrap_or_default();
+        let at = |k: usize| segment.get(k).copied().unwrap_or(0);
+        match m {
+            0xDD => restarts |= segment.iter().any(|&b| b != 0),
+            0xC0..=0xCF if !matches!(m, 0xC4 | 0xC8 | 0xCC) => {
+                progressive = m & 3 == 2;
+                n = usize::from(at(5)).min(4);
+                for (k, id) in ids.iter_mut().enumerate() {
+                    *id = at(6 + 3 * k);
+                }
+            }
+            0xDA => {
+                let ns = usize::from(at(0)).min(4);
+                // The first DC scan: Ss and Ah are 0.
+                if !progressive || (at(1 + 2 * ns) == 0 && at(3 + 2 * ns) >> 4 == 0) {
+                    for j in 0..ns {
+                        for (id, done) in ids.iter().zip(&mut scanned).take(n) {
+                            *done |= *id == at(1 + 2 * j);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        i = end.max(i + 2);
+    }
+    (n > 0 && scanned.iter().take(n).all(|&s| s), restarts)
 }
 
 impl Frame {
@@ -242,6 +295,32 @@ mod tests {
         let f = parse(&jpeg(0xC0, 16, 16, &[0x11], 1)).unwrap();
         // 65536 + 32 + 32768 + (2*2*1*64 + 32768) + 2*(4*256)
         assert_eq!(f.need(), 65536 + 32 + 32768 + 256 + 32768 + 2048);
+    }
+
+    #[test]
+    fn coverage_wants_every_component_in_a_scan() {
+        let scan = |ids: &[u8], ss: u8| {
+            let mut d = vec![0xFF, 0xDA, 0, 6 + 2 * ids.len() as u8, ids.len() as u8];
+            for &id in ids {
+                d.extend_from_slice(&[id, 0]);
+            }
+            d.extend_from_slice(&[ss, 63, 0, 0x12, 0xFF, 0x00, 0xFF, 0xD0, 0x34]);
+            d
+        };
+        let of = |m, scans: &[Vec<u8>]| {
+            let mut d = jpeg(m, 8, 8, &[0x11, 0x11, 0x11], 0);
+            d.extend(scans.concat());
+            coverage(&d)
+        };
+        assert_eq!(of(0xC0, &[scan(&[1, 2, 3], 0)]), (true, false));
+        let apart = [scan(&[1], 0), scan(&[2], 0), scan(&[3], 0)];
+        assert_eq!(of(0xC0, &apart), (true, false));
+        assert_eq!(of(0xC0, &apart[..1]), (false, false));
+        // A progressive scan of AC coefficients does not count.
+        let ac = [scan(&[1], 0), scan(&[2], 1), scan(&[3], 1)];
+        assert_eq!(of(0xC2, &ac), (false, false));
+        let dri = [vec![0xFF, 0xDD, 0, 4, 0, 1], scan(&[1, 2, 3], 0)];
+        assert_eq!(of(0xC0, &dri), (true, true));
     }
 
     #[test]

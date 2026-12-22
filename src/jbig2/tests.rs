@@ -21,7 +21,7 @@ use super::segment::{
 use super::segment_decode::{
     MAX_PAGE_PIXELS, MAX_STREAM_BITMAP_BYTES, MAX_STREAM_REFS, MAX_STREAM_SEGMENTS,
     SEG_TYPE_IMMEDIATE_GENERIC_REGION, SEG_TYPE_INTERMEDIATE_GENERIC_REGION,
-    decode_generic_region_segment, parse_segments,
+    decode_generic_region_segment, parse_segments, strict_decode, strict_plan,
 };
 use super::symbol_header::{
     REF_CORNER_BOTTOM_LEFT, REF_CORNER_BOTTOM_RIGHT, REF_CORNER_TOP_LEFT, REF_CORNER_TOP_RIGHT,
@@ -2913,4 +2913,56 @@ fn arithmetic_integers_round_trip() {
     for want in [0usize, 5, 15, 1] {
         assert_eq!(decode_iaid(&mut d, &mut iaid_cx, 4), want);
     }
+}
+
+/// The decoder passes over a referred-to segment that is not there; the strict plan does not.
+#[test]
+fn strict_plan_refuses_a_missing_referred_segment() {
+    let syms = test_symbols();
+    let p = TextParams {
+        w: 120,
+        h: 40,
+        ..TextParams::default()
+    };
+    let dict = build_symbol_dict(&syms);
+    let text = build_text_region(&p, &syms, &[inst(0, 10, 12)]);
+    let whole = symbol_stream(p.w, p.h, &dict, &text);
+    let plan = strict_plan(&[], &whole, &lim()).unwrap();
+    assert_eq!(plan.page, (120, 40));
+    assert_eq!((plan.segments, plan.exports), (2, 4));
+    assert!(plan.bytes >= MAX_STREAM_BITMAP_BYTES as u64);
+
+    // Segments 1 and 9, of which only the first is there.
+    let head = whole.len() - text.len() - 12;
+    let mut two = whole[..head].to_vec();
+    two.extend_from_slice(&2u32.to_be_bytes());
+    two.extend_from_slice(&[SEG_TYPE_IMMEDIATE_TEXT_REGION, 0x40, 1, 9, 1]);
+    two.extend_from_slice(&(text.len() as u32).to_be_bytes());
+    two.extend_from_slice(&text);
+    assert!(dec(&two).is_ok());
+    assert!(strict_plan(&[], &two, &lim()).is_err());
+    let globals = read_fixture("symbol-globals.jb2");
+    let page = read_fixture("symbol-page.jb2");
+    assert!(strict_plan(&globals, &page, &lim()).is_ok());
+    assert!(strict_plan(&[], &page, &lim()).is_err());
+}
+
+#[test]
+fn strict_decode_stops_at_the_work_it_is_given() {
+    let syms = [glyph(200, 200, 1)];
+    let p = TextParams {
+        w: 1,
+        h: 1,
+        ..TextParams::default()
+    };
+    let s = symbol_stream(
+        p.w,
+        p.h,
+        &build_symbol_dict(&syms),
+        &build_text_region(&p, &syms, &[inst(0, 0, 0)]),
+    );
+    let got = strict_decode(&[], &s, &lim(), 20_000, &NO_CANCEL);
+    assert_eq!(got.unwrap_err().class(), "limit/raster-work");
+    let (_, work) = strict_decode(&[], &s, &lim(), i64::MAX, &NO_CANCEL).unwrap();
+    assert!(work >= 80_000, "{work}");
 }

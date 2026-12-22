@@ -477,3 +477,15 @@ fn inline_image_keeps_its_dictionary_and_data() {
         assert!(got[0].text.is_empty(), "{src}");
     }
 }
+
+/// Each image looks for its `~>` before it settles for `EI`. A search of the rest of the stream
+/// for each of them would not end in the time of a test.
+#[test]
+fn inline_images_without_their_end_of_data_marker_are_lexed_in_linear_time() {
+    let src = "BI/F/A85 ID EI ".repeat(200_000);
+    assert_eq!(count(&lex(src.as_bytes()), Kind::InlineImage), 200_000);
+    // A marker that is found is still the next one.
+    let got = lex(b"BI/F/A85 ID a~>x EI BI/F/A85 ID a EI b~>EI Q");
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert_eq!(got[1].data, b"a EI b~>");
+}

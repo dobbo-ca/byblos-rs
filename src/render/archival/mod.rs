@@ -5,12 +5,14 @@
 //! silence: an early return without paint is only for what the PDF specification says is not
 //! visible, with a comment that says why.
 //!
-//! Supported so far: path fills and strokes, clip paths, DeviceGray, DeviceRGB and DeviceCMYK, and
-//! Form XObjects. Text, images, shadings, patterns, transparency, annotations and optional content
-//! are refused. There is no colour management: CMYK is converted the naive way.
+//! Supported so far: path fills and strokes, clip paths, DeviceGray, DeviceRGB and DeviceCMYK,
+//! images with their masks, and Form XObjects. Text, shadings, patterns, other transparency,
+//! annotations and optional content are refused. There is no colour management: CMYK is converted
+//! the naive way, and an ICC profile is taken for the device space with as many components.
 //!
 //! The entry point is [`Document::flatten_page`](crate::opendoc::Document::flatten_page).
 
+mod image;
 mod scan;
 mod stroke;
 
@@ -383,7 +385,9 @@ impl Raster<'_> {
                 break;
             };
             if tok.kind == Kind::InlineImage {
-                return refuse("image");
+                let [] = numbers(&ops)?;
+                self.inline_image(&tok, &gs, scope)?;
+                continue;
             }
             let literal = matches!(tok.text.as_ref(), b"true" | b"false" | b"null");
             if tok.kind != Kind::Keyword || literal {
@@ -524,7 +528,7 @@ impl Raster<'_> {
                     self.bends.clear();
                 }
                 b"sh" => return refuse("shading"),
-                b"Do" => self.form(name(&ops)?, &gs, scope, depth)?,
+                b"Do" => self.xobject(name(&ops)?, &gs, scope, depth)?,
 
                 // Text.
                 b"BT" | b"ET" | b"Tj" | b"TJ" | b"'" | b"\"" => return refuse("text"),
@@ -829,19 +833,23 @@ impl Raster<'_> {
         }
     }
 
-    /// Draws the XObject `name`, which must be a form (ISO 32000-1 8.10).
-    fn form(&mut self, name: &[u8], outer: &State, scope: i64, depth: i64) -> Flow<()> {
+    /// Draws the XObject `name`: an image, or a form (ISO 32000-1 8.10).
+    fn xobject(&mut self, name: &[u8], outer: &State, scope: i64, depth: i64) -> Flow<()> {
         let raw = self.resource(scope, b"XObject", name)?;
         let (Object::Stream(sd), _held) = self.resolve(&raw)? else {
             return refuse("xobject");
         };
-        match self.d.strict_name(&sd.dict, b"Subtype")?.as_deref() {
-            Some(b"Form") => {}
-            Some(b"Image") => return refuse("image"),
+        let subtype = self.d.strict_name(&sd.dict, b"Subtype")?;
+        let is_image = match subtype.as_deref() {
+            Some(b"Form") => false,
+            Some(b"Image") => true,
             _ => return refuse("xobject"),
-        }
+        };
         if self.d.strict_entry(&sd.dict, b"OC")?.is_some() {
             return refuse("optional-content");
+        }
+        if is_image {
+            return self.draw_image(*sd, outer, false);
         }
         // A /Group is not read, for the reason given for the page's.
         let max_depth = self.lim.form_depth().min(MAX_NATIVE_DEPTH);

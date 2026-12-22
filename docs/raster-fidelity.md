@@ -19,3 +19,6 @@ These bounds are starting values, set before any measurement. The job prints the
 fixture before it fails; tune the bounds from that log and record them here.
 
 It does not check glyphs, and has no fixtures for refused pages (the unit tests assert those).
+
+The `image-*` fixtures draw images of large flat colour blocks, so that the two ways of resampling
+differ only at the edges of the blocks.

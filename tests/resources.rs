@@ -329,8 +329,12 @@ fn cases() -> Vec<Case> {
         });
     }
 
-    // Fills, a clip mask and a form; and strokes, on pages `flatten_page` draws.
-    for (name, seed) in [("flatten_page", "fills"), ("flatten-strokes", "stroke")] {
+    // Fills, a clip mask and a form; strokes; and images, on pages `flatten_page` draws.
+    for (name, seed) in [
+        ("flatten_page", "fills"),
+        ("flatten-strokes", "stroke"),
+        ("flatten-images", "images"),
+    ] {
         let flat = Arc::new(fixture(&format!("../fuzz/seeds/flatten/{seed}.pdf")));
         v.push(Case {
             name,

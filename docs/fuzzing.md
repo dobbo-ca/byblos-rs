@@ -78,7 +78,7 @@ Seeds are `tests/fuzz/seeds/<target>/` (committed). Where they come from:
 | `xmp` | XMP packets from the corpus PDFs, and three by hand |
 | `provenance_json` | a record by hand, and edge cases |
 | `tounicode` | a CMap by hand |
-| `flatten` | PDFs by hand: fills, and strokes |
+| `flatten` | PDFs by hand: fills, strokes, and images |
 | `sfnt` | the small fonts in `tests/data/sfnt` |
 | `cff`, `type1` | CFF programs from the corpus PDFs; a Type 1 program built by hand (raw and PFB) |
 | `inspect`, `extract`, `open_document`, `render`, `optimize`, `stamp`, `replace_images`, `provenance` | PDFs of at most 120 KB from `tests/data/real`, `straighten` and `encrypt-census` (`stamp` etc. start from `test.pdf`; `stamp` and `build_from_pages` also from the multi-page `bookletTestA6.pdf` and `zineTest.pdf`, because both targets ask for page 2) |
