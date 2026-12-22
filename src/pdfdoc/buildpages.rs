@@ -561,8 +561,8 @@ impl Migration<'_> {
         out.set(b"Type", Object::name("Page"));
         out.set(b"Parent", Object::Ref(self.pages));
         // ABSOLUTE, not additive: the caller states the rotation the exported page must have,
-        // and the source page's own /Rotate is replaced rather than combined. kleio redelivers
-        // a job at least once, so a rotation that accumulated on each delivery would turn a
+        // and the source page's own /Rotate is replaced rather than combined. a caller can redeliver
+        // a job (at least once delivery), so a rotation that accumulated on each delivery would turn a
         // retry into a defect.
         out.set(b"Rotate", Object::Integer(i64::from(p.rotate)));
         if out.find(b"MediaBox").is_none() {

@@ -1,4 +1,4 @@
-# Regenerates testdata/img2pdf/ from the kleio toolchain image's img2pdf (the
+# Regenerates testdata/img2pdf/ from a toolchain image's img2pdf (the
 # oracle the in-process ingest must match, spec row 9): the small input
 # fixtures and oracle.json, what img2pdf made of each. Manual, never run in CI.
 #   docker run --rm -v "$PWD":/w -w /w toolchain-test:dev python3 testdata/img2pdf/gen.py

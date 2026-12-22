@@ -11,7 +11,7 @@ difference below says otherwise.
   `ErrMemoryLimit` and the `GOMEMLIMIT`/cgroup default are gone (no global state for
   resources). Each call has its own ledger (`Limits::mem()`), charged by byblos and by the nested
   pdf-rs, jpeg-rs and deflate-rs together, and fails fast with `Error::Alloc` instead of waiting
-  for other calls to release bytes. A caller that shared one pool across concurrent calls (kleio)
+  for other calls to release bytes. A caller that shared one pool across concurrent calls
   must split its budget per call. Go's up-front estimates (`reserveDCT`'s `4*w*h + len(data)`,
   `dct.Need()`, `TranscodePNG`'s row reservations) are no longer reservations: the real
   allocations are charged, and the estimates stay only where Go refuses with a `LimitError`.

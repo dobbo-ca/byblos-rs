@@ -708,7 +708,7 @@ levels 1 and 9.
    in output PDFs. Recommended: a three-line `timeNow` patch applied at build time, as pdf-rs
    does for pdf-go, with `now: Option<GoTime>` on the Rust API. This needs owner sign-off,
    because the upstream snapshot is kept verbatim.
-3. **Global memory pool replaced by per-call `max_alloc`.** Go callers (kleio) can share one
+3. **Global memory pool replaced by per-call `max_alloc`.** Go callers can share one
    budget across concurrent calls and block until bytes free up. Rust fails fast per call
    instead. Does any caller depend on the cross-call pool?
 4. **`ExtractStats` counters.** These are process-global in Go. Recommended: keep them as a

@@ -25,7 +25,7 @@ use std::sync::atomic::AtomicBool;
 /// exactly one place for both sides of the repository boundary.
 ///
 /// It is ABSOLUTE. It is the angle from the ORIGINAL page, never a delta on whatever is already
-/// applied. kleio redelivers a job at least once (ocr.go:55-60), so a transform that composes
+/// applied. A caller can deliver a job more than once, so a transform that composes
 /// with what is already there corrupts the page on a retry. This is the same argument byb-yul.4
 /// settled for `PageSource::rotate`.
 ///
