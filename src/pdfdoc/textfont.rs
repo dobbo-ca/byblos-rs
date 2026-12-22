@@ -217,7 +217,7 @@ impl Doc {
         Ok(Some((id, font)))
     }
 
-    fn to_unicode(&mut self, dict: &Dict, cancel: &AtomicBool) -> Result<Option<Arc<ToUnicode>>> {
+    fn load_to_unicode(&mut self, dict: &Dict, cancel: &AtomicBool) -> Result<Option<Arc<ToUnicode>>> {
         // Streams are always indirect (ISO 32000-1 7.3.8).
         let Some(o @ Object::Ref(r)) = dict.0.get(b"ToUnicode".as_slice()) else {
             return Ok(None);
