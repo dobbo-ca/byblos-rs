@@ -300,7 +300,6 @@ fn what_a_viewer_draws_by_itself_is_refused() {
 fn appearances_that_cannot_be_drawn_are_refused() {
     let ap = "/AP << /N 5 0 R >>";
     let cases = [
-        ("/Rect [20 10 60 30]", "/OC << >>", "optional-content"),
         ("/Rect [20 10 60 30]", "/BM /Multiply", "blend-mode"),
         ("/Rect [20 10 60 30]", "/BM /Normal", "ink"),
         ("", "", "annotation"),
@@ -314,7 +313,6 @@ fn appearances_that_cannot_be_drawn_are_refused() {
         assert_annot(&annot, &[form()], want);
     }
     let cases = [
-        ("/BBox [0 0 9 9] /OC << >>", "", "optional-content"),
         ("/BBox [0 0 9 9] /Subtype /Image", "", "annotation"),
         ("/BBox [0 0 0 9]", "", "annotation"),
         ("/BBox [0 0 9 9] /Matrix [1 0 0 0 0 0]", "", "annotation"),

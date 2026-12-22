@@ -348,7 +348,7 @@ impl Raster<'_> {
                 let ink = Ink::of(base.clone(), tint, &mut self.meter)?;
                 gs.fill = ink.clone();
                 gs.stroke = ink;
-                gs.uncolored = true;
+                gs.uncolored = Some("pattern-color");
                 Ok(gs.fill.overprints())
             }
             _ => refuse(WHAT),

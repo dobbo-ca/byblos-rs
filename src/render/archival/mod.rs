@@ -6,12 +6,12 @@
 //! visible, with a comment that says why.
 //!
 //! Supported so far: path fills and strokes, clip paths, every colour space, tiling patterns and
-//! shadings, images with their masks, Form XObjects, filled or invisible text in Type 1, TrueType
-//! and composite fonts, constant alpha, blend modes, transparency groups and soft masks, and the
-//! appearance streams of annotations. Other fonts, stroked text, knockout groups in which something
-//! is not opaque, and optional content are refused. CMYK is converted the naive way, an ICC profile
-//! is taken for the device space with as many components (`color` has the details), and colours are
-//! blended as RGB.
+//! shadings, images with their masks, Form XObjects, text in Type 1, TrueType, Type 3 and composite
+//! fonts in every rendering mode, constant alpha, blend modes, transparency groups and soft masks,
+//! the appearance streams of annotations, and optional content as the default configuration shows
+//! it on a screen. What is refused is listed at the entry point; each reason is the text of a
+//! `refuse`. CMYK is converted the naive way, an ICC profile is taken for the device space with
+//! as many components (`color` has the details), and colours are blended as RGB.
 //!
 //! The entry point is [`Document::flatten_page`](crate::opendoc::Document::flatten_page).
 
@@ -21,6 +21,7 @@ mod color;
 mod function;
 mod group;
 mod image;
+mod layers;
 mod pattern;
 mod scan;
 mod shading;
@@ -36,6 +37,7 @@ use crate::pdfdoc::{Dict, Doc, Object, StreamDict};
 use blend::{Blend, times};
 use color::{Ink, Space};
 use group::{Canvas, NOTHING, SoftMask};
+use layers::Layers;
 use pattern::Source;
 use pdf::{Held, Mem};
 use scan::{Clip, scan, snap};
@@ -98,6 +100,9 @@ const DOCUMENT_CAPS: [&str; 4] = [
 const COLOR_OPERATORS: [&[u8]; 13] = [
     b"g", b"G", b"rg", b"RG", b"k", b"K", b"cs", b"CS", b"sc", b"SC", b"scn", b"SCN", b"sh",
 ];
+
+/// The refusal of a colour in a glyph that says it has none.
+const GLYPH_COLOR: &str = "glyph-color";
 
 /// Why drawing stopped.
 enum Stop {
@@ -195,8 +200,12 @@ struct State {
     /// In the cell of a pattern, and not in an isolated group of it. The cell is drawn apart from
     /// the page, so nothing in it can blend with what is below it (ISO 32000-1 11.6.7).
     cell: bool,
-    /// In the cell of an uncoloured pattern, which names no colour.
-    uncolored: bool,
+    /// In the cell of an uncoloured pattern or in a glyph without colours of its own, which name no
+    /// colour: the refusal of one.
+    uncolored: Option<&'static str>,
+    /// The stream that starts with this state is a glyph of a Type 3 font. Not set after its
+    /// start.
+    glyph: bool,
 }
 
 impl State {
@@ -346,7 +355,8 @@ fn draw(d: &mut Doc, page: usize, dpi: f64, cancel: &AtomicBool) -> Flow<Flat> {
         text_knockout: true,
         knockout: false,
         cell: false,
-        uncolored: false,
+        uncolored: None,
+        glyph: false,
     };
     let mut r = Raster {
         d,
@@ -367,6 +377,8 @@ fn draw(d: &mut Doc, page: usize, dpi: f64, cancel: &AtomicBool) -> Flow<Flat> {
         spaces: HashMap::new(),
         fonts: HashMap::new(),
         font_bytes: 0,
+        layers: None,
+        hidden: false,
         last_stamp: 0,
     };
     // Only `/K` of the page's own /Group is read: the page is an isolated group whatever `/I`
@@ -446,17 +458,26 @@ struct Raster<'a> {
     fonts: HashMap<i64, Rc<Font>>,
     /// The font programs held, against `Limits::max_render_font_bytes`.
     font_bytes: i64,
+    /// The states of the optional content groups, once something asks for one.
+    layers: Option<Rc<Layers>>,
+    /// In marked content of a layer that is off: the graphics state changes, but nothing is
+    /// painted.
+    hidden: bool,
     /// The number of the last paint that was not plain.
     last_stamp: u32,
 }
 
 impl Raster<'_> {
-    /// Draws one content stream: the page's, or a form's.
+    /// Draws one content stream: that of the page, a form, a pattern cell or a glyph.
     fn run(&mut self, src: &[u8], mut gs: State, scope: i64, depth: i64) -> Flow<()> {
         // Reading the stream, and the copies of names and strings its tokens hold.
         self.meter.charge(src.len() as i64)?;
         let _tokens = self.mem.charge(src.len() as u64)?;
         let outer_depth = std::mem::replace(&mut self.depth, depth);
+        // The group of a soft mask can be set, and so drawn, in a layer that is off.
+        let outer_hidden = std::mem::take(&mut self.hidden);
+        // The next operator is the first of a glyph.
+        let mut opening = std::mem::take(&mut gs.glyph);
         // The space of a pattern is the one that the stream starts with (ISO 32000-1 8.7.2).
         let start = gs.clone();
         let mut lexer = Lexer::new(src);
@@ -466,6 +487,8 @@ impl Raster<'_> {
         // The rule of a `W` or `W*` that the next painting operator applies: true for even-odd.
         let mut pending_clip: Option<bool> = None;
         let mut text = None;
+        // What `hidden` was before each marked content sequence that is open.
+        let mut marked: Vec<bool> = Vec::new();
         let mut compatibility = 0usize;
         loop {
             self.meter.charge(1)?;
@@ -475,13 +498,18 @@ impl Raster<'_> {
             };
             // Glyphs that are not plain mark their pixels once in a text object, so a paint
             // between them would take them away for good.
-            let translucent = text.as_ref().is_some_and(TextObject::translucent);
+            let translucent = !self.hidden && text.as_ref().is_some_and(TextObject::translucent);
             if tok.kind == Kind::InlineImage {
+                if opening {
+                    return refuse("glyph");
+                }
                 if translucent {
                     return refuse("text-knockout");
                 }
                 let [] = numbers(&ops)?;
-                self.inline_image(&tok, &gs, scope)?;
+                if !self.hidden {
+                    self.inline_image(&tok, &gs, scope)?;
+                }
                 continue;
             }
             let literal = matches!(tok.text.as_ref(), b"true" | b"false" | b"null");
@@ -492,8 +520,27 @@ impl Raster<'_> {
             }
 
             let op: &[u8] = &tok.text;
-            if gs.uncolored && COLOR_OPERATORS.contains(&op) {
-                return refuse("pattern-color");
+            // A glyph says first whether it has colours of its own (ISO 32000-1 9.6.5). The advance
+            // is that of the font too, and the box has no part in what is painted.
+            if std::mem::take(&mut opening) {
+                match op {
+                    b"d0" => {
+                        numbers::<2>(&ops)?;
+                    }
+                    b"d1" => {
+                        numbers::<6>(&ops)?;
+                        gs.uncolored.get_or_insert(GLYPH_COLOR);
+                    }
+                    // Without either, not every viewer draws it, or in the same colours.
+                    _ => return refuse("glyph"),
+                }
+                ops.clear();
+                continue;
+            }
+            if let Some(what) = gs.uncolored
+                && COLOR_OPERATORS.contains(&op)
+            {
+                return refuse(what);
             }
             match op {
                 // Graphics state.
@@ -627,7 +674,9 @@ impl Raster<'_> {
                     if matches!(op, b"s" | b"b" | b"b*") {
                         self.close(&mut path)?;
                     }
-                    self.paint_path(&path, op, &gs)?;
+                    if !self.hidden {
+                        self.paint_path(&path, op, &gs)?;
+                    }
                     // The clip applies after the paint (ISO 32000-1 8.5.4).
                     if let Some(even_odd) = pending_clip.take() {
                         // A clip path that encloses nothing would hide the rest of the page.
@@ -640,6 +689,10 @@ impl Raster<'_> {
                     path.reset(&mut self.points);
                     self.bends.clear();
                 }
+                // Not visible: the layer is off.
+                b"sh" | b"Do" if self.hidden => {
+                    name(&ops)?;
+                }
                 b"sh" => self.shade(name(&ops)?, &gs, scope)?,
                 b"Do" => self.xobject(name(&ops)?, &gs, scope, depth)?,
 
@@ -649,20 +702,27 @@ impl Raster<'_> {
                     self.text(op, &ops, &mut text, &mut gs, scope)?;
                 }
 
-                // Marked content paints nothing itself. Its end needs no action: the only tag
-                // that matters is refused where it starts.
-                b"BMC" | b"BDC" | b"MP" | b"DP" => match ops.first() {
-                    Some(t) if t.kind == Kind::Name && t.text.as_ref() == b"OC" => {
-                        return refuse("optional-content");
+                // Marked content paints nothing itself, but it can be in a layer that is off. Then
+                // so is all that is in it.
+                b"BMC" | b"BDC" => {
+                    let hides = self.hides(&ops, scope)?;
+                    marked.push(self.hidden);
+                    self.hidden |= hides;
+                }
+                b"EMC" => {
+                    let [] = numbers(&ops)?;
+                    // One without its start ends nothing.
+                    if let Some(outer) = marked.pop() {
+                        self.hidden = outer;
                     }
+                }
+                // A point holds no content.
+                b"MP" | b"DP" => match ops.first() {
                     Some(t) if t.kind == Kind::Name => {}
                     _ => return refuse("operand"),
                 },
-                b"EMC" => {
-                    let [] = numbers(&ops)?;
-                }
 
-                // Only a Type 3 glyph may use d0 and d1, and only an inline image ID and EI.
+                // d0 and d1 are only for the start of a glyph, and ID and EI for an inline image.
                 b"d0" | b"d1" | b"ID" | b"EI" => return refuse("operator"),
                 b"BX" => compatibility += 1,
                 b"EX" if compatibility > 0 => compatibility -= 1,
@@ -674,11 +734,12 @@ impl Raster<'_> {
             self.hold_path()?;
         }
         // Operands or a path that nothing uses, or a text object that does not end: the stream was
-        // cut off.
-        if !ops.is_empty() || !path.subs.is_empty() || text.is_some() {
+        // cut off. So it was in a layer that is off, which hides what nobody meant to hide.
+        if !ops.is_empty() || !path.subs.is_empty() || text.is_some() || self.hidden {
             return refuse("content-end");
         }
         self.depth = outer_depth;
+        self.hidden = outer_hidden;
         Ok(())
     }
 
@@ -822,6 +883,11 @@ impl Raster<'_> {
         // As for a fill.
         if gs.stroke_overprint && gs.stroke.overprints() {
             return refuse("overprint");
+        }
+        // The lines of a glyph without colours of its own have the colour for strokes by the
+        // specification, and that of the text in most viewers.
+        if gs.uncolored == Some(GLYPH_COLOR) && !gs.stroke.same(&gs.fill) {
+            return refuse(GLYPH_COLOR);
         }
         let (canvas, clip, mask) = (&mut self.canvas, &gs.clip, gs.mask.as_deref());
         let (meter, mem) = (&mut self.meter, &self.mem);
@@ -1028,8 +1094,13 @@ impl Raster<'_> {
             Some(b"Image") => true,
             _ => return refuse("xobject"),
         };
-        if self.d.strict_entry(&sd.dict, b"OC")?.is_some() {
-            return refuse("optional-content");
+        // Not visible: its layer is off.
+        if !self.in_view(&sd.dict)? {
+            // A viewer shows the first alternate that is in view instead (8.9.5.4).
+            if is_image && sd.dict.find(b"Alternates").is_some_and(|o| !o.is_null()) {
+                return refuse("optional-content");
+            }
+            return Ok(());
         }
         if is_image {
             return self.draw_image(*sd, outer, false);
@@ -1095,10 +1166,16 @@ impl Raster<'_> {
 
     /// Counts a form or a pattern cell that a stream at `depth` draws.
     fn nest(&mut self, depth: i64) -> Flow<()> {
-        let max_depth = self.lim.form_depth().min(MAX_NATIVE_DEPTH);
-        check("form-depth", depth + 1, max_depth)?;
+        self.deepen(depth)?;
         self.forms += 1;
         check("form-invocations", self.forms, self.lim.form_invocations())?;
+        Ok(())
+    }
+
+    /// Checks the depth of a stream that one at `depth` draws.
+    fn deepen(&self, depth: i64) -> Flow<()> {
+        let max_depth = self.lim.form_depth().min(MAX_NATIVE_DEPTH);
+        check("form-depth", depth + 1, max_depth)?;
         Ok(())
     }
 

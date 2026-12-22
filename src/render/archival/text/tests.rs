@@ -86,6 +86,8 @@ fn read<T>(
         spaces: HashMap::new(),
         fonts: HashMap::new(),
         font_bytes: 0,
+        layers: None,
+        hidden: false,
         last_stamp: 0,
     };
     let font = Object::Ref(Ref {
@@ -260,7 +262,7 @@ fn fonts_that_cannot_be_read_are_refused() {
     let widths = "/Subtype /Type1 /BaseFont /Helvetica /Widths";
     let cases = [
         (font("/Subtype /Type0"), "font"),
-        (font("/Subtype /Type3"), "font-type"),
+        (font("/Subtype /Type3"), "font"),
         (font(""), "font-type"),
         (vec![b"[1]".to_vec()], "font"),
         (font("/Subtype /Type1"), "font"),
@@ -416,9 +418,7 @@ fn text_that_cannot_be_drawn_is_refused() {
         ("(B) Tj", "glyph"),
         ("(A\\001) Tj", "glyph"),
         ("(A\\304B) Tj", "glyph"),
-        ("1 Tr (A) Tj", "text-mode"),
-        ("2 Tr (A) Tj", "text-mode"),
-        ("7 Tr (A) Tj", "text-mode"),
+        ("7 Tr (B) Tj", "glyph"),
         ("8 Tr", "operand"),
         ("0.5 Tr", "operand"),
         ("0 Tz (A) Tj", "text-matrix"),
@@ -451,6 +451,110 @@ fn text_that_cannot_be_drawn_is_refused() {
     assert_eq!(got, refused("font"));
     let got = try_flat(PAGE, "BT /F 9 Tf", &type1c(WIDTHS));
     assert_eq!(got, refused("content-end"));
+}
+
+#[test]
+fn the_mode_strokes_a_glyph_as_a_path() {
+    // The text and the path that it is the same as, both after the first.
+    let cases = [
+        ("2 w", "1 Tr (A) Tj", "10 20 10 10 re S"),
+        ("2 w 1 j 1 0 0 RG", "1 Tr (A) Tj", "10 20 10 10 re S"),
+        ("2 w 1 0 0 rg", "2 Tr (A) Tj", "10 20 10 10 re B"),
+        ("0 w", "1 Tr (A) Tj", "10 20 10 10 re S"),
+        // The pen goes through the matrix of the page only.
+        (
+            "2 0 0 1 0 0 cm 1.5 w",
+            "50 Tz 1 Tr (A) Tj",
+            "10 20 5 10 re S",
+        ),
+        (
+            "2 w",
+            "1 Tr /F 1 Tf 20 0 0 20 10 20 Tm (A) Tj",
+            "10 20 10 10 re S",
+        ),
+        // The stroke of a glyph lies over its own fill, and below the next glyph.
+        (
+            "4 w 1 0 0 rg",
+            "2 Tr -2 Tc (AA) Tj",
+            "10 20 10 10 re B 20 20 10 10 re B",
+        ),
+    ];
+    let mac = [(b"cmap", ttf::cmap(&[(1, 0, ttf::format0(&[(65, 1)]))]))];
+    for font in [type1c(WIDTHS), type1(WIDTHS), truetype(WIDTHS, 32, &mac)] {
+        for (state, show, path) in cases {
+            let content = format!("{state} BT /F 20 Tf 10 20 Td {show} ET");
+            let got = try_flat(PAGE, &content, &font);
+            let want = try_flat(PAGE, &format!("{state} {path}"), &font);
+            assert_eq!(got, want, "{content}");
+            assert!(want.is_ok(), "{path}");
+        }
+    }
+    // Dashes start where the contour does.
+    let dash = "2 w [3 2] 0 d";
+    let font = type1c(WIDTHS);
+    let content = format!("{dash} BT /F 20 Tf 10 20 Td 1 Tr (A) Tj ET");
+    let got = try_flat(PAGE, &content, &font);
+    let want = try_flat(PAGE, &format!("{dash} 10 20 10 10 re S"), &font);
+    assert_eq!(got, want);
+    assert!(want.is_ok());
+}
+
+#[test]
+fn a_contour_without_a_segment_leaves_the_curves_of_the_others() {
+    // `corner` is the place of the flag of the third point of a square, which becomes the control
+    // point of a curve.
+    let draw = |contours: &[&[(i16, i16)]], corner: usize| {
+        let mut glyph = ttf::glyph(contours);
+        glyph[corner] = 0;
+        let cmap = ttf::cmap(&[(1, 0, ttf::format0(&[(65, 1)]))]);
+        let data = ttf::truetype(&[glyph], &[(b"cmap", cmap)]);
+        let dict = format!("/Subtype /TrueType {WIDTHS}");
+        let font = embedded(&dict, 32, "FontFile2", "", &data);
+        let content = "20 w BT /F 100 Tf 10 20 Td 1 Tr (A) Tj ET";
+        try_flat(PAGE, content, &font).unwrap()
+    };
+    let square: &[(i16, i16)] = &[(0, 0), (500, 0), (500, 500), (0, 500)];
+    let alone = draw(&[square], 14 + 2);
+    assert_eq!(draw(&[&[(900, 900)], square], 16 + 1 + 2), alone);
+}
+
+#[test]
+fn text_clips_when_its_object_ends() {
+    const ALL: &str = "0 0 200 100 re f";
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    let at = |x: i64| [x, 20, 10, 10];
+    let whole = vec![[0, 0, 200, 100]];
+    let cases = [
+        ("7 Tr (A A) Tj", ALL, vec![at(10), at(28)]),
+        // Not before.
+        ("7 Tr (A) Tj 0 Tr (A) Tj", ALL, vec![at(10), at(22)]),
+        ("7 Tr (A) Tj 0 Tr (A) Tj", "", vec![at(22)]),
+        ("7 Tr (A) Tj 3 Tr (A) Tj", ALL, vec![at(10)]),
+        ("4 Tr (A) Tj", "", vec![at(10)]),
+        // To the glyphs of both text objects, which have nothing in common.
+        ("7 Tr (A) Tj ET BT 50 20 Td (A) Tj", ALL, vec![]),
+        // Without an outline it does not clip.
+        ("7 Tr ( ) Tj () Tj", ALL, whole.clone()),
+        ("7 Tr", ALL, whole.clone()),
+    ];
+    for font in [type1c(WIDTHS), type1(WIDTHS)] {
+        for (show, after, boxes) in &cases {
+            let content = format!("BT /F 20 Tf 10 20 Td {show} ET {after}");
+            assert_boxes(&font, &content, boxes);
+        }
+        let content = format!("q BT /F 20 Tf 10 20 Td 7 Tr (A) Tj ET Q {ALL}");
+        assert_boxes(&font, &content, &whole);
+
+        // The part of the stroke outside the glyph was there before the clip.
+        for mode in [5, 6] {
+            let text = format!("BT /F 20 Tf 10 20 Td {mode} Tr (A) Tj ET");
+            let content = format!("0 1 0 rg 4 w {text} 1 0 0 rg {ALL}");
+            let f = try_flat(PAGE, &content, &font).unwrap();
+            let row = [7, 8, 9, 10, 19, 20, 21, 22].map(|x| f.image.pixel(x, 75).unwrap());
+            let (white, black) = ([255; 4], [0, 0, 0, 255]);
+            assert_eq!(row, [white, black, black, RED, RED, black, black, white]);
+        }
+    }
 }
 
 #[test]

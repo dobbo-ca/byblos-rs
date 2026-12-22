@@ -828,17 +828,28 @@ impl Doc {
     /// [`Error::Malformed`] when the catalog, its `/AcroForm` or the entry does not resolve or has
     /// the wrong type; a limit, allocation or cancel error.
     pub(crate) fn strict_need_appearances(&mut self) -> Result<bool> {
+        match self.strict_catalog(b"AcroForm")? {
+            None => Ok(false),
+            Some((form, _held)) => self.strict_flag(&form, b"NeedAppearances", &mut |_| Ok(())),
+        }
+    }
+
+    /// The entry `key` of the catalog as it is there, and the charge for the copy; `None` when
+    /// absent.
+    ///
+    /// # Errors
+    /// As [`Doc::strict_need_appearances`].
+    pub(crate) fn strict_catalog(&mut self, key: &[u8]) -> Result<Option<(Object, Held)>> {
         let mem = self.ctx.xref.mem().clone();
         let catalog = match self.ctx.xref.catalog() {
             Ok(c) => c,
             Err(e) => return Err(deref_failed(&self.lim, e)),
         };
-        let Some(form) = catalog.find(b"AcroForm").filter(|o| !o.is_null()) else {
-            return Ok(false);
+        let Some(o) = catalog.find(key).filter(|o| !o.is_null()) else {
+            return Ok(None);
         };
-        let _held = mem.charge(form.copy_bytes())?;
-        let form = form.clone();
-        self.strict_flag(&form, b"NeedAppearances", &mut |_| Ok(()))
+        let held = mem.charge(o.copy_bytes())?;
+        Ok(Some((o.clone(), held)))
     }
 
     /// The transparency group of the page or form `dict`; `None` when it has none.

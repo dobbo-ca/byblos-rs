@@ -28,6 +28,22 @@ assert_eq!(bitmap.get(3, 4), 1);
 Every operation is one function taking `&Limits` and, where it can run long, a cancel flag
 (`&AtomicBool`).
 
+## Flattening a page
+
+`Document::flatten_page` draws all of a page to an image that can replace it, or returns
+`Error::Unrenderable` with the reason and draws nothing. It never skips what it cannot draw, as the
+thumbnails of `render_page` do.
+
+- **Drawn:** paths, clips, every colour space, patterns, shadings, images, embedded Type 1,
+  TrueType, Type 3 and composite fonts in every rendering mode, transparency, annotations with an
+  appearance stream, and optional content as the default configuration shows it.
+- **Refused:** JPX images, some JBIG2 and CCITT coding modes, predefined CMaps and composite fonts
+  that are not embedded, invisible or clipping Type 3 text, some mixes of transparency with knockout
+  or text, overprint of inks, annotations without an appearance that a viewer would draw, layers
+  whose state is not settled, damaged input, and pages over a cap.
+
+The documentation of `flatten_page` has the full lists.
+
 ## Resource limits
 
 There is no unlimited call: every entry point takes `&Limits`. A field `<= 0` takes its default,

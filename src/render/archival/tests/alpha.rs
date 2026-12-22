@@ -139,11 +139,16 @@ fn glyphs_mix_when_the_text_says_so() {
     };
     assert!(!mixed(&page(&format!("/H gs {text}"))));
     assert!(mixed(&page(&format!("/H gs /T gs {text}"))));
+    // Filled and stroked in one colour, a glyph is one paint.
+    assert!(!mixed(&page(&format!("/H gs 4 w 2 Tr {text}"))));
 
     let cases = [
         "/H gs BT /F 60 Tf 10 20 Td 1 0 0 rg (H) Tj 0 g (H) Tj ET",
         "BT /F 60 Tf 10 20 Td (H) Tj /H gs (H) Tj ET",
         "/H gs BT /F 60 Tf 10 20 Td (H) Tj /O gs (H) Tj ET",
+        // The stroke would have to take away the fill below it.
+        "/H gs 1 0 0 rg BT /F 60 Tf 10 20 Td 2 Tr (H) Tj ET",
+        "/H gs /T gs BT /F 60 Tf 10 20 Td 2 Tr (H) Tj ET",
         // A paint between the glyphs would cover the first, which the second then leaves out.
         "/H gs BT /F 60 Tf 10 20 Td (H) Tj /O gs 1 g 0 0 200 100 re f /H gs 0 g (H) Tj ET",
         "/H gs BT /F 60 Tf 10 20 Td (H) Tj 0 0 m 9 9 l S ET",

@@ -25,6 +25,14 @@ touches, and `pdftoppm` may move its origin to a whole pixel, so the fixtures ru
 with the wider radius. Type 1 programs and the choice of a glyph for a code are left to the unit
 tests.
 
+`text-stroke`, `text-fill-stroke` and `text-clip` use the other rendering modes at 84 points, with
+round joins: a join at a sharp corner of a glyph would compare two miter limits. The `type3-*`
+fixtures draw a Type 3 font with a path and a stencil in the colour of the text and a glyph in its
+own colours. They have no stroke in a glyph without colours, for which renderers do not agree on
+the colour. The `layer-*` fixtures put bars in optional content groups and memberships that are on
+and off. Every painted pixel of the bars that are off is a failure of `extra`. What is not settled
+about layers is refused, so it has no fixture.
+
 There are no fixtures for refused pages (the unit tests assert those).
 
 The `image-*` fixtures draw images of large flat colour blocks, so that the two ways of resampling

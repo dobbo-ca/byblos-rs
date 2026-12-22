@@ -1,0 +1,71 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F 5 0 R /S << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> /XObject << /X 10 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 393 >>
+stream
+0 0.4 0.8 rg BT /F 40 Tf 14 TL 2 Tc 50 700 Td (AB CD) Tj 0 -60 Td [(D) -300 (CBA)] TJ ET
+BT /F 60 Tf 0.866 0.5 -0.5 0.866 300 600 Tm 80 Tz (ABA) Tj ET
+0 0.4 0.8 RG 3 w 1 j BT /S 90 Tf 50 480 Td 1 Tr (Rg) Tj 1 0 0 RG 2 Tr (8&) Tj ET
+q BT /S 200 Tf 40 250 Td 7 Tr (AB) Tj ET 1 0 0 rg 0 0 306 792 re f /X Do Q
+q BT /S 120 Tf 40 80 Td 5 Tr (O) Tj 6 Tr (Q) Tj 4 Tr (g) Tj ET 0 g 0 100 612 40 re f Q
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type3 /FontBBox [0 0 60 70] /FontMatrix [0.01 0 0 0.01 0 0] /Encoding << /Type /Encoding /Differences [32 /space 65 /a /b /c /d] >> /FirstChar 32 /LastChar 68 /Widths [30 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 70 70 70 70] /CharProcs << /a 6 0 R /b 7 0 R /c 8 0 R /d 9 0 R >> /Resources << /XObject << /X 10 0 R >> >> >>
+endobj
+6 0 obj
+<< /Length 48 >>
+stream
+70 0 0 0 60 70 d1 0 0 60 70 re 15 15 30 40 re f*
+endstream
+endobj
+7 0 obj
+<< /Length 57 >>
+stream
+70 0 d0 q 0.9 0.3 0.2 rg 0 0 60 35 re f Q 0 35 60 35 re f
+endstream
+endobj
+8 0 obj
+<< /Length 83 >>
+stream
+70 0 0 0 60 60 d1 60 0 0 60 0 0 cm BI /W 2 /H 2 /IM true /BPC 1 /F /AHx ID 4080> EI
+endstream
+endobj
+9 0 obj
+<< /Length 32 >>
+stream
+70 0 d0 0.6 0 0 0.6 0 0 cm /X Do
+endstream
+endobj
+10 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 600 700] /Length 56 >>
+stream
+0 1 0 rg 20 20 m 90 10 l 60 100 l h 300 200 200 300 re f
+endstream
+endobj
+xref
+0 11
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000323 00000 n 
+0000000767 00000 n 
+0000001153 00000 n 
+0000001251 00000 n 
+0000001358 00000 n 
+0000001491 00000 n 
+0000001573 00000 n 
+trailer
+<< /Size 11 /Root 1 0 R >>
+startxref
+1730
+%%EOF

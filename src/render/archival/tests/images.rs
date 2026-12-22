@@ -542,7 +542,6 @@ fn images_that_cannot_be_drawn_are_refused() {
         (gray.replace("/BitsPerComponent 8", ""), "image"),
         (format!("{gray} /Decode [0]"), "image"),
         (format!("{gray} /Decode [0 (1)]"), "object"),
-        (format!("{gray} /OC << >>"), "optional-content"),
         (format!("{gray} /SMaskInData 1"), "soft-mask"),
         (format!("{gray} /ImageMask 1"), "object"),
         // Its data.
