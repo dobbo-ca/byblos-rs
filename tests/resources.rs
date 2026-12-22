@@ -24,6 +24,7 @@
 //! global and the harness would otherwise run several tests at once.
 
 use byblos::build::{BuildPage, build_pdf};
+use byblos::decrypt::decrypt;
 use byblos::downsample::downsample;
 use byblos::editpages::{PageSource, build_from_pages};
 use byblos::embed::{embed_jpeg, embed_png};
@@ -40,6 +41,7 @@ use byblos::stamp::{PositionedWord, TextLayer, stamp_text_layer};
 use byblos::{Bitmap, Error, Image, Limits, Rect};
 use pdf::GoTime;
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::fs;
@@ -332,6 +334,13 @@ fn cases() -> Vec<Case> {
             }),
         });
     }
+
+    let enc = fixture("encrypt-census/owner-password-only.pdf");
+    v.push(Case {
+        name: "decrypt",
+        tiny: false,
+        run: Box::new(move |l| decrypt(&enc, Some(PINNED), l, &never()).map(Cow::into_owned)),
+    });
 
     // Fills, a clip mask and a form; strokes; images; text in simple and in composite fonts;
     // alpha and annotations; colour spaces; groups and masks; patterns and shadings; glyphs that

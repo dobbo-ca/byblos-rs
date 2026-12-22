@@ -230,3 +230,10 @@ path = "fuzz_targets/pdf_function.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "decrypt"
+path = "fuzz_targets/decrypt.rs"
+test = false
+doc = false
+bench = false

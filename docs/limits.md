@@ -143,6 +143,7 @@ is the trailer `/Size`; pass `objects()` where Go's `defaultConfig` runs without
 | `render_page` | `render_page`, page 1, 400 px | the same five |
 | `optimize`, `optimize-linearize-recompress` | `optimize` | the same five |
 | `stamp` | `stamp_text_layer` | the same five |
+| `decrypt` | `decrypt` | `encrypt-census/owner-password-only.pdf` |
 | `flatten_page`, `flatten-strokes`, `flatten-images`, `flatten-text`, `flatten-cid`, `flatten-annots`, `flatten-colors`, `flatten-groups`, `flatten-patterns`, `flatten-glyphs`, `flatten-layers` | `Document::flatten_page`, page 1, 100 dpi | `tests/fuzz/seeds/flatten/{fills,stroke,images,text,cid,annots,colors,groups,patterns,glyphs,layers}.pdf` |
 | `sauvola` | `sauvola` | 800 x 1000 RGBA page |
 | `downsample-rgb`, `downsample-1bit` | `downsample` 300 to 150 dpi | 800 x 1000 RGBA; 800 x 1000 grey, declared 1 bit |
