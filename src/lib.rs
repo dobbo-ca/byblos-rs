@@ -136,6 +136,7 @@ pub mod pdfdoc;
 pub mod editpages;
 pub mod extract;
 pub mod inspect;
+pub mod opendoc;
 pub mod optimize;
 pub mod render_page;
 pub mod stamp;

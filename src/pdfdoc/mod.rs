@@ -14,6 +14,7 @@
 //! | `limits` | `limits.go` | the object count before the parse, the stream caps |
 //! | `encryptinfo` | `encryptinfo.go` | [`EncryptInfo`], [`is_wrong_password`] |
 //! | `catalog` | `catalog.go` | [`CatalogInfo`] |
+//! | `pageindex` | `pageindex.go` | the page index: page lookup at the cost of the tree's depth |
 //! | `properties` | `properties.go` | [`read_properties`], [`write_properties`] |
 //! | `annots`, `buildpages`, `deterministic`, `linearize`, `optimize`, `selfwrite`, `straighten`, `text`, `write` | the Go files of the same names | filled by their own ports |
 //!
@@ -36,6 +37,7 @@ pub mod encryptinfo;
 pub mod limits;
 pub mod linearize;
 pub mod optimize;
+mod pageindex;
 pub mod properties;
 pub mod selfwrite;
 pub mod straighten;

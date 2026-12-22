@@ -47,6 +47,8 @@ pub(crate) fn scan_page(d: &mut Doc, n: usize, cancel: &AtomicBool) -> Result<Sc
     let src: content::Stream = Arc::new(p.content);
     let env = DocEnv::new(d);
     let (scan, res) = content::walk(cancel, &src, p.scope, &env, &lim);
+    // The decoded forms are dead now; `raw_image` must not run beside them.
+    env.with(Doc::end_walk);
     res.map_err(|e| wrap(e, &format!("byblos: page {n}")))?;
     Ok(scan)
 }

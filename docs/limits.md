@@ -34,7 +34,7 @@ depends on another is also 0, which means "derive it", as Go's zero value does:
 | `max_page_stream_bytes` | 128 MiB | decoded non-image streams of one page together: `Limit("page-stream-bytes")` |
 | `max_image_pixels` | 500 000 000 | width x height of one image: `Limit("image-pixels")` |
 | `max_font_program_bytes` | 16 MiB | one decoded embedded font program |
-| `max_images` | 262 144 | images one page walk records: `Limit("images")`; `inspect` also checks the document-wide total under `images` (`src/inspect.rs:208`) |
+| `max_images` | 262 144 | images one page walk records: `Limit("images")`; `inspect` also checks the document-wide total under `images` (`src/inspect.rs:219`) |
 | `max_inline_images` | 262 144 | inline images one page walk records: `Limit("inline-images")` |
 | `max_unresolved` | 262 144 | unresolved references one page walk records: `Limit("unresolved")` |
 | `max_object_stream_entries` | `max_objects` | objects packed in object streams over one parse (to pdf-rs) |
@@ -74,6 +74,10 @@ against the whole budget and allocates with `try_reserve_exact`; code that holds
 charges the shared ledger instead. Where Go's `Reserve` charged an estimate up front, Rust
 charges the real allocations; the estimates stay only as refusal checks where Go refuses with a
 `LimitError`.
+
+A `Document` (`opendoc::open_document`) makes the ledger once, at the open. It holds the parse
+until the document is dropped and the page in progress until the page is done; the parse holds
+no image bytes, so a page's images are charged when the page loads them.
 
 ### Known gaps
 

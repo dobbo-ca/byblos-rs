@@ -148,6 +148,17 @@ pub fn inspect(data: &[u8], lim: &Limits, cancel: &AtomicBool) -> Result<Documen
             e
         }
     })?;
+    inspect_doc(&mut doc, cancel)
+}
+
+/// `inspectDoc` is the loop of [`inspect`] and of `Document::info` over an open document: the
+/// same loop, without a second parse. Each page's image records are dropped
+/// ([`Doc::end_page`]) once it is recorded; nothing reads them after, and a document that is
+/// only read loses nothing by it.
+///
+/// # Errors
+/// As [`inspect`], less the open.
+pub(crate) fn inspect_doc(doc: &mut Doc, cancel: &AtomicBool) -> Result<DocumentInfo> {
     let cat = doc.catalog();
     let page_count = doc.page_count();
     // The records this call builds are charged to the call's ledger until it returns.
@@ -164,7 +175,7 @@ pub fn inspect(data: &[u8], lim: &Limits, cancel: &AtomicBool) -> Result<Documen
     let dl = *doc.limits();
     for n in 1..=page_count {
         check_cancel(cancel)?;
-        let (pi, _, res) = inspect_page(&mut doc, cancel, n, &mut held);
+        let (pi, _, res) = inspect_page(doc, cancel, n, &mut held);
         // `pi` is `None` only when the page dictionary would not resolve; every error after
         // that is a walk error, which carries the page prefix.
         let mut walk_err = pi.is_some();
@@ -211,6 +222,7 @@ pub fn inspect(data: &[u8], lim: &Limits, cancel: &AtomicBool) -> Result<Documen
             dl.images().wrapping_add(dl.inline_images()),
         )?;
         di.pages.push(pi);
+        doc.end_page();
     }
     Ok(di)
 }
@@ -262,6 +274,8 @@ pub(crate) fn inspect_page(
     let scope = p.scope;
     let env = DocEnv::new(doc);
     let (s, walk_res) = content::walk(cancel, &Arc::new(p.content), scope, &env, &lim);
+    // The decoded forms are dead now; `raw_image` must not run beside them.
+    env.with(Doc::end_walk);
     pi.text_chars = s.text_chars;
     // `images` and `inline_images` are kept separate on `Scan` so that classify and the other
     // `images` consumers don't see inline images; inspect is the one caller that wants both,

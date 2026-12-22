@@ -195,6 +195,14 @@ Go's `errors.Is` sentinels become `Error::is_*` methods (for example `is_limit()
   returns `DocumentInfo.pages`.
 - `ExtractPageRaster`, `…Context` and `…Limits` (`extract.go:408,441,452`) become
   `fn extract_page_raster(pdf: &[u8], page: usize, limits, cancel) -> Result<PageRaster>`.
+- `Document`, `OpenDocument`, `Close`, `PageCount`, `PageRaster` and `Info` (`opendoc.go`, byblos
+  #141, #143 and #144, which are after 086b88b; `src/opendoc.rs`) become
+  `fn open_document(data: Arc<Vec<u8>>, limits, cancel) -> Result<Document>` and the methods
+  `page_count(&self)`, `page_raster(&mut self, page, cancel)` and `info(&mut self, cancel)`;
+  `Close` is `Drop`. `info` and `inspect` share `inspect_doc`. The parse is lazy
+  (`pdfdoc::doc::open_lazy`: image bytes are read by the page that draws them) and page lookup
+  goes through the page index (`src/pdfdoc/pageindex.rs`). The memory model and the other
+  differences are in docs/go-differences.md.
 - `ExtractCounters`, `DivertRate`, `UnhandledRate`, `ExtractStats()` and
   `ResetExtractStats()` (`stats.go:16-85`) become `fn extract_stats() -> ExtractCounters` and
   `fn reset_extract_stats()`. This is process-global, as in Go (open question 4). The divert
