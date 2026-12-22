@@ -45,7 +45,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// `MaxSkewDeg`: how far a placement's axes may lie from the page's before the image is
 /// treated as rotated or sheared.
@@ -839,6 +839,8 @@ fn scan_page(d: &mut Doc, p: &mut pdfdoc::Page, n: usize, cancel: &AtomicBool) -
     let src: Stream = Arc::new(std::mem::take(&mut p.content));
     let env = DocEnv::new(d);
     let (scan, err) = content::walk(cancel, &src, p.scope, &env, &lim);
+    // The decoded forms are dead now; `raw_image` must not run beside them.
+    env.with(Doc::end_walk);
     match err {
         Ok(()) => Ok(scan),
         Err(e) => Err(wrap_page(n, e)),

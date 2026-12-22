@@ -28,6 +28,9 @@
 //!   process-wide memory pool is gone (docs/go-differences.md): `OpenBudgeted`'s reservations
 //!   are not made, and its adaptation of the caps to the pool's size does not happen; what stays
 //!   is the object cap lowered to the file's own object count.
+//! * Go's `OpenLazy` is [`open_lazy`]: image stream bytes stay in the shared input and
+//!   [`Doc::raw_image`] loads the ones a page draws. Only [`crate::opendoc`] opens lazily;
+//!   `OpenBudgeted` stays eager here (docs/go-differences.md).
 //! * `catchPanic` turned a pdfcpu panic into [`Error::Malformed`]. pdf-rs returns
 //!   `pdf::Error::Panic` where pdf-go panics, and [`seam`] makes the same `Malformed` of it.
 //! * pdf-rs charges what it allocates to the ledger of the document (`ctx.xref.mem()`); byblos
@@ -35,6 +38,7 @@
 //!   arrays) to the same ledger.
 
 use super::limits::{image_decode_bytes, is_limit, objects_in};
+use super::pageindex::PageIndex;
 use crate::content::{self, BBox, Env, IDENTITY, XObject};
 use crate::dct;
 use crate::error::{Error, Result};
@@ -229,19 +233,25 @@ pub struct Doc {
     /// `RenderFont` results, keyed like `images`. `None` is a font that did not resolve.
     font_cache: BTreeMap<i64, Option<RenderFont>>,
     /// `numberArray` results for indirect arrays, keyed by object number.
-    num_arrays: BTreeMap<i64, Option<Arc<[f64]>>>,
+    pub(crate) num_arrays: BTreeMap<i64, Option<Arc<[f64]>>>,
 
     pub(crate) lim: Limits,
     /// Decoded non-image stream bytes of the current page.
     pub(crate) page_bytes: i64,
     /// Decoded forms already counted in `page_bytes`, shared by every `Do` of one form.
-    page_forms: BTreeMap<i64, content::Stream>,
+    pub(crate) page_forms: BTreeMap<i64, content::Stream>,
     /// The ledger charge of the form copies in `page_forms`.
-    page_held: Vec<Held>,
+    pub(crate) page_held: Vec<Held>,
     /// The first limit breach a lookup that returns no error had to swallow.
     pub(crate) limit_err: Option<Error>,
     /// The ledger charge of the number arrays the image records share.
-    held: Vec<Held>,
+    pub(crate) held: Vec<Held>,
+    /// Image stream bytes are loaded per image by [`Doc::raw_image`], not at open.
+    pub(crate) lazy: bool,
+    /// The page index, `None` when the page tree is not one it can index.
+    pub(crate) pidx: Option<PageIndex>,
+    /// `pidx` has been built.
+    pub(crate) page_indexed: bool,
 }
 
 /// `pdfcpuLimit` is the limit error for a refusal by one of pdf-rs's cumulative limits (object
@@ -370,7 +380,29 @@ pub(crate) fn open_with_mem(
     mem: &pdf::Mem,
     cancel: &AtomicBool,
 ) -> Result<Doc> {
-    open_sized(data, lim, objects_in(data), mem, cancel)
+    open_sized(data, lim, objects_in(data), mem, None, cancel)
+}
+
+/// `OpenLazy`: [`open`] for a read-only caller. Image stream bytes are not held from the open:
+/// [`Doc::raw_image`] reads the ones a page draws from `data`, onto its own copy of the stream
+/// dictionary, which is dropped with the call. The document keeps a clone of `data` for that,
+/// so the bytes live until it is dropped. The document must not be written or optimized (those
+/// want every stream loaded).
+///
+/// `lim` is used as given, as [`open`] does: the object cap is not lowered to the file's own
+/// object count the way [`open_budgeted`] lowers it. `cancel` interrupts the read.
+///
+/// # Errors
+/// As [`open`].
+pub(crate) fn open_lazy(data: Arc<Vec<u8>>, lim: &Limits, cancel: &AtomicBool) -> Result<Doc> {
+    open_sized(
+        &data,
+        lim,
+        objects_in(&data),
+        &lim.mem(),
+        Some(&data),
+        cancel,
+    )
 }
 
 /// `OpenBudgeted` without the pool: [`open`] with the object cap held to the object count the
@@ -394,17 +426,27 @@ pub fn open_budgeted(data: &[u8], lim: &Limits, cancel: &AtomicBool) -> Result<D
         .saturating_add(size / 8)
         .saturating_add(64)
         .min(lim.objects());
-    open_sized(data, &l, size, &lim.mem(), cancel)
+    open_sized(data, &l, size, &lim.mem(), None, cancel)
 }
 
-/// `openSized` is [`open_with_mem`] given the object count [`objects_in`] found.
+#[cfg(test)]
+thread_local! {
+    /// `Parses`: the parses this thread has begun, for tests that pin how many a call makes.
+    pub(crate) static PARSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// `openSized` is [`open_with_mem`] given the object count [`objects_in`] found. `lazy` is the
+/// shared input of a lazy open ([`open_lazy`]), which must be `data`.
 fn open_sized(
     data: &[u8],
     lim: &Limits,
     size: i64,
     mem: &pdf::Mem,
+    lazy: Option<&Arc<Vec<u8>>>,
     cancel: &AtomicBool,
 ) -> Result<Doc> {
+    #[cfg(test)]
+    PARSES.with(|p| p.set(p.get() + 1));
     limits::check("objects", size, lim.objects())?;
     // pdf-go decodes object streams and image streams under `MaxDecodeBytes`, which defaults to
     // 512 MiB; `raw_image` raises it per image to that image's declared size. The object-count
@@ -412,8 +454,11 @@ fn open_sized(
     // pdf-go's: it reads an object stream's /N by its own rules, which no scan here tracks, so
     // it counts the entries and the decoded bytes of the parse itself and refuses at the limit.
     let conf = lim.pdf_config(size);
-    let mut ctx = pdf::api::read_with_mem(data, &conf, mem, cancel)
-        .map_err(|e| pdf_err_x(lim, "open", "byblos/pdfdoc: read", e, true))?;
+    let read = match lazy {
+        Some(src) => pdf::api::read_lazy_with_mem(Arc::clone(src), &conf, mem, cancel),
+        None => pdf::api::read_with_mem(data, &conf, mem, cancel),
+    };
+    let mut ctx = read.map_err(|e| pdf_err_x(lim, "open", "byblos/pdfdoc: read", e, true))?;
     ctx.xref
         .ensure_page_count()
         .map_err(|e| pdf_err(lim, "open", "byblos/pdfdoc: page count", e))?;
@@ -421,7 +466,9 @@ fn open_sized(
     if let Ok(root) = ctx.xref.pages() {
         normalize_page_tree(&mut ctx.xref, root);
     }
-    Ok(Doc::new(ctx, lim))
+    let mut d = Doc::new(ctx, lim);
+    d.lazy = lazy.is_some();
+    Ok(d)
 }
 
 /// `normalizePageTree` replaces an indirect `/Kids` with the array it refers to, throughout the
@@ -624,6 +671,9 @@ impl Doc {
             page_held: Vec::new(),
             limit_err: None,
             held: Vec::new(),
+            lazy: false,
+            pidx: None,
+            page_indexed: false,
         }
     }
 
@@ -677,7 +727,7 @@ impl Doc {
         // What false gives up is pdf-go's non-standard MERGE of a page's own /Resources with an
         // ancestor /Pages node's. ISO 32000-1 7.7.3.4 makes /Resources inheritable, not
         // additive: a page that declares one gets its own, and poppler agrees.
-        let (pd, _, inh) = self.ctx.xref.page_dict(ni, &NEVER).map_err(|e| {
+        let (pd, inh) = self.page_dict(ni).map_err(|e| {
             // Object streams are decoded when first read, so the cumulative limits can end
             // a page.
             pdf_err(&self.lim, &what, format!("byblos/pdfdoc: page {n} dict"), e)
@@ -1457,7 +1507,7 @@ impl Doc {
         // XObject on the page (byb-547), which made it live: govdocs1/400566.pdf p1 crashed
         // outright, 1 file in the 5,672-file pinned sample.
         let what = format!("rendering image {id}");
-        let Some(sd) = self.streams.get(&id).cloned() else {
+        let Some(mut sd) = self.streams.get(&id).cloned() else {
             return Err(Error::Malformed(format!(
                 "image {id} has not been resolved on this document"
             )));
@@ -1533,6 +1583,18 @@ impl Doc {
                 max,
             });
         }
+        // A lazy document left the image's bytes in the input: read them now, onto this copy of
+        // the stream dictionary (the one `streams` keeps stays unloaded, and the bytes go with
+        // the copy). A codec stream is not decoded here, so the CMYK gate and `extract_image`
+        // read them from `sd.raw`. The page's other streams are not lazy: `/JBIG2Globals` and
+        // an Indexed lookup table are not image XObjects, and `/Mask` is never read.
+        if self.lazy
+            && sd.raw.is_none()
+            && let Err(e) = pdf::api::load_stream_raw(&self.ctx, &mut sd, cancel)
+        {
+            let msg = format!("byblos/pdfdoc: image {id}");
+            return Err(pdf_err(&self.lim, &what, msg, e));
+        }
         // pdf-rs decodes everything but a codec's stream itself and charges its buffers to the
         // ledger; a soft mask is decoded too, under the size its own dictionary allows, so a
         // stream that lies about it is refused.
@@ -1540,6 +1602,14 @@ impl Doc {
             let (sm, sm_cap) = self.soft_mask(&sd, &info);
             check_cancel(cancel)?;
             if let Some(mut sm) = sm {
+                // pdf-rs reads its own copy of the mask when it paints, through the same hook.
+                if self.lazy
+                    && sm.raw.is_none()
+                    && let Err(e) = pdf::api::load_stream_raw(&self.ctx, &mut sm, cancel)
+                {
+                    let msg = format!("byblos/pdfdoc: image {id}: soft mask");
+                    return Err(pdf_err(&self.lim, &what, msg, e));
+                }
                 match sm.decode_with_limit(sm_cap, &mem, cancel) {
                     Ok(()) => {}
                     Err(e) if e.is_decode_limit_exceeded() => {

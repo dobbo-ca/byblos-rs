@@ -75,6 +75,47 @@ difference below says otherwise.
   and `unsupported-colorspace-*` to `not-single-raster`, as Go's does, and
   `Error::UnsupportedColorSpace` keeps the class of the pdf-rs error it wraps.
 
+- **The open-once `Document` of byblos #141, #143 and #144, ahead of the oracle.** The port is of
+  086b88b, but `opendoc::Document` also gives what those three added: `open_document`, `info`
+  and `page_raster` over one parse (#141), the page index that makes a page lookup cost the
+  depth of the tree and not its page count (#143, `pdfdoc/pageindex.rs`), and a parse that holds
+  no image bytes, each page reading the ones it draws (#144, `pdfdoc::doc::open_lazy` over
+  pdf-rs `read_lazy_with_mem` and `load_stream_raw`). The parity oracle has no operation for
+  it. Where the Rust differs:
+  1. **API shape.** The input is an `Arc<Vec<u8>>`, not an `io.ReadSeeker`: the document keeps a
+     clone of it to read images from, so the bytes live until the document is dropped. `Close`
+     is `Drop`. Each call takes a cancel flag where Go takes a `context`; as in Go the open
+     ignores it and it is checked before and after. The methods take `&mut self`, which is Go's
+     "not safe for concurrent use" enforced.
+  2. **No memory pool.** `max_alloc` is the document's own ledger: it holds the parse until the
+     document is dropped, plus the page in progress. Go's "reserves nothing while open" and its
+     no-starvation behaviour have no counterpart, so byblos #142's record of that trade-off
+     (`docs/decisions.md` in Go) is not ported. `PeakReserved` and `ResetPeak` are not ported
+     either: the tests read the ledger (`Mem::used`, `Mem::peak`), and take Go's "need" as the
+     least `max_alloc` at which the one-shot call succeeds, because `decode_raster` decodes on a
+     sub-ledger the first ledger's peak does not see.
+  3. **One-shot `inspect`, `extract_page_raster` and `render_page` stay eager.** Making them lazy
+     takes an owned `Arc`, which means copying the caller's `&[u8]`. The ledger charges real
+     allocations, so an eager read charges at least what a lazy one does for the same page, and
+     Go's guarantee (a page fits open-once whenever it fits one-shot) holds without the change.
+     Two differences remain. The eager open charges every image stream's encoded bytes to
+     `max_alloc` for the life of the document, and fails the whole open on an image stream it
+     cannot read (`max_stream_bytes` included); the lazy read does both only when a page loads
+     the stream. So the one-shot call can fail where `open_document`, `info` and `page_raster`
+     succeed (a file with many large images under a small `max_alloc`, say), never the reverse.
+     Go made the one-shot paths lazy so that both give the same verdict.
+  4. **The cumulative caps span every call on a `Document`**, as in Go: decoded and parsed bytes,
+     and the first cap breach a lookup had to swallow, which once set is reported by every later
+     call that reaches a page. The page index is charged to the ledger (64 bytes a node, 16 a
+     kid); a ledger that refuses it leaves the lookups on pdf-rs's path, with no new error.
+  5. **The page index leaves a few cases to pdf-rs.** A float `/Rotate` (pdf-rs rounds it in
+     relaxed mode) and anything Go's index also declines. It does not return the reference of
+     the page or `resources_owner`; the write path in `text.rs` calls pdf-rs directly.
+  6. **Go's reservation bookkeeping in `RawImage` is not ported** (`extra`, `handoff`,
+     `releaseRaw`, `rawLen`): it sizes pool reservations, and pdf-rs charges the loads itself.
+  7. **Counters.** Go's `Parses` and `PageTreeSteps` are `cfg(test)` thread-locals, as cargo runs
+     tests in parallel. The measure workflow and the timing and goroutine tests are not ported.
+
 ## Not checked yet
 
 - Whether Rust's `{:.N}` matches Go's `%.Nf` on every exact tie. `src/go/fmt.rs` pins the cases

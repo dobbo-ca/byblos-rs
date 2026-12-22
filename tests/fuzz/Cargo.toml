@@ -120,6 +120,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "open_document"
+path = "fuzz_targets/open_document.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "optimize"
 path = "fuzz_targets/optimize.rs"
 test = false

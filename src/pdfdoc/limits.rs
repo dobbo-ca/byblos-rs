@@ -245,6 +245,27 @@ impl Doc {
         }
     }
 
+    /// `EndWalk` drops what the content walk decoded (forms, the page's running total): nothing
+    /// after the walk reads it. A document that is only read loses nothing by it.
+    pub(crate) fn end_walk(&mut self) {
+        self.page_bytes = 0;
+        self.page_forms.clear();
+        self.page_held.clear();
+    }
+
+    /// `EndPage` is [`Doc::end_walk`] and drops the image records the walk resolved, which
+    /// [`Doc::raw_image`] reads: call it when the page is done. A document that is only read
+    /// loses nothing by it.
+    pub(crate) fn end_page(&mut self) {
+        self.end_walk();
+        self.images.clear();
+        self.streams.clear();
+        self.refs.clear();
+        // The only holders of the shared number arrays are the image records cleared above.
+        self.num_arrays.clear();
+        self.held.clear();
+    }
+
     /// `Err` returns the first limit breach a lookup that can only answer "no" (a form XObject,
     /// say) had to swallow, or `None`.
     pub fn err(&self) -> Option<&Error> {

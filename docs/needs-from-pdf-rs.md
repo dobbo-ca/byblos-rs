@@ -21,17 +21,17 @@ This compares byblos (`086b88b`) with pdf-rs `origin/main` (`b2d3a4d`); section 
 **None that the in-scope byblos code calls.** Every pdf-go symbol in non-comment code in
 `internal/pdfdoc`, apart from `fontcensus.go`, has a public pdf-rs equivalent:
 
-- `api::{read, validate, read_validate_and_optimize, properties, write_context}`
+- `api::{read, read_lazy_with_mem, load_stream_raw, validate, read_validate_and_optimize, properties, write_context}`
 - `doc::create::{create_xref_table_with_root_dict, create_context}`
 - `doc::property::properties_add`
 - `image::extract::{extract_image, color_space_components}`
 - `Error::WrongPassword`
-- `XRefTable::{ensure_page_count, pages, catalog, page_dict → (Dict, Ref, InheritedPageAttrs), dereference, dereference_dict, dereference_array, dereference_stream_dict, insert_object, ind_ref_for_new_object, new_stream_dict_for_buf, find_table_entry, find_table_entry_for_ind_ref, version_string}`
+- `XRefTable::{ensure_page_count, pages, catalog, page_dict → (Dict, Ref, InheritedPageAttrs), dereference, dereference_dict, dereference_dict_ref, dereference_array, dereference_integer_entry, dereference_name_entry, dereference_number, dereference_stream_dict, insert_object, ind_ref_for_new_object, new_stream_dict_for_buf, find_table_entry, find_table_entry_for_ind_ref, version_string}`
 - `StreamDict::{decode_with_limit, encode}`
 - `Object::pdf_string`
 - `Dict::{find, name_entry, int_entry, subtype, insert_int}`
 - `Object::hex_from_bytes` (`NewHexLiteral`)
-- `Rect::for_dim`
+- `Rect::{for_dim, new}`
 - `escaped_utf16_string`, `string_literal_to_string`, `hex_literal_to_string`
 - `date_time`, `date_string`
 - `ObjectStreamDict`, `XRefStreamDict`, `EntryObject::{ObjStm, XRefStm}`

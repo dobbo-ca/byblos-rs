@@ -14,7 +14,6 @@ use super::{Doc, Rect};
 use crate::error::{Error, Result};
 use pdf::model::XRefTable;
 use pdf::object::{Dict, Object};
-use std::sync::atomic::AtomicBool;
 
 /// One annotation as its own dictionary declares it, in the same default user space as the
 /// page's `MediaBox`: points, origin lower-left.
@@ -182,8 +181,7 @@ impl Doc {
     /// # Errors
     /// `n` outside `1..=page_count`, and the page tree errors of `page_dict`.
     pub fn annots(&mut self, n: usize) -> Result<Vec<Annot>> {
-        let xt = &mut self.ctx.xref;
-        let count = xt.page_count;
+        let count = self.ctx.xref.page_count;
         let page = i64::try_from(n).unwrap_or(i64::MAX);
         if page < 1 || page > count {
             return Err(Error::Malformed(format!(
@@ -193,8 +191,8 @@ impl Doc {
         // The Go call passes context.Background() and consolidateRes=false (byb-ged): the
         // inherited attributes are discarded here, so consolidation would only buy a content
         // parse whose result is thrown away. pdf-rs's `page_dict` never consolidates.
-        let never = AtomicBool::new(false);
-        let (pd, _, _) = xt.page_dict(page, &never)?;
+        let (pd, _) = self.page_dict(page)?;
+        let xt = &mut self.ctx.xref;
         // A page whose /Annots is a reference is legal and common.
         let arr = array_entry(xt, &pd, b"Annots");
         if arr.is_empty() {
@@ -283,6 +281,7 @@ pub(super) fn build_pdf(bodies: &[String]) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::Limits;
+    use std::sync::atomic::AtomicBool;
 
     // The corpus documents carry one annotation and it is a hidden, zero-area /Square with no
     // /AP, so they exercise none of the reads below. These build PDFs literally instead: every

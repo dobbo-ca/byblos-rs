@@ -1540,7 +1540,7 @@ fn page_out_of_range_and_garbage_are_failures_not_refusals() {
 /// sampled `hy` x `vy` and Cb, Cr 1x1, so the chroma sampling is 4:4:0 (1x2), 4:1:1 (4x1) or
 /// 4:1:0 (4x2) as the arguments say. DC steps differ block to block so upsampling and IDCT
 /// differences show.
-fn dc_only_jpeg(w: usize, h: usize, hy: usize, vy: usize) -> Vec<u8> {
+pub(crate) fn dc_only_jpeg(w: usize, h: usize, hy: usize, vy: usize) -> Vec<u8> {
     fn seg(b: &mut Vec<u8>, marker: u8, body: &[u8]) {
         let n = body.len() + 2;
         b.extend_from_slice(&[0xFF, marker, (n >> 8) as u8, n as u8]);
@@ -1718,7 +1718,7 @@ fn extract_dct_page_decodes_with_jpeg_rs() {
 
 // ---- tests that need corpus PDFs ----------------------------------------------------------
 
-fn corpus(name: &str) -> Vec<u8> {
+pub(crate) fn corpus(name: &str) -> Vec<u8> {
     std::fs::read(format!(
         "{}/tests/data/corpus/{name}.pdf",
         env!("CARGO_MANIFEST_DIR")
