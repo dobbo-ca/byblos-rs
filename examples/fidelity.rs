@@ -121,7 +121,9 @@ impl Page {
 
     fn inked(&self) -> usize {
         self.rgb
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .filter(|p| p.iter().any(|c| *c < PAPER))
             .count()
     }
@@ -226,7 +228,7 @@ fn ours(data: Vec<u8>, dpi: u32) -> Result<Page, Box<dyn Error>> {
     let rgb = image
         .pix
         .chunks_exact(image.stride)
-        .flat_map(|row| row[..width * 4].chunks_exact(4))
+        .flat_map(|row| row[..width * 4].as_chunks::<4>().0)
         .flat_map(|p| [p[0], p[1], p[2]])
         .collect();
     Ok(Page { width, height, rgb })
