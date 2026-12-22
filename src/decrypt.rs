@@ -320,7 +320,9 @@ mod tests {
         assert!(sd.dict.find(b"DecodeParms").is_none());
 
         let indirect = Object::Ref(d.ctx.xref.root.unwrap());
-        assert!(refused(dropped(&[b"Crypt", b"FlateDecode"], Some(indirect)).1));
+        assert!(refused(
+            dropped(&[b"Crypt", b"FlateDecode"], Some(indirect)).1
+        ));
 
         // An indirect /DecodeParms entry stays a reference: nothing is copied or inlined.
         let root = d.ctx.xref.root.unwrap();
