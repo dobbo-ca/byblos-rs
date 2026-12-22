@@ -133,6 +133,7 @@ pub mod render;
 pub mod pdfdoc;
 
 // Wave 3.
+pub mod decrypt;
 pub mod editpages;
 pub mod extract;
 pub mod inspect;

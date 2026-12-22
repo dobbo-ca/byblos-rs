@@ -2,8 +2,9 @@
 //! internal/pdfdoc/{pdfdoc,limits,buildpages,linearize,text,deterministic,selfwrite,write,annots,straighten,properties,encryptinfo,optimize,catalog}.go
 //! over pdf-rs (not fontcensus.go, danglingrefs.go).
 //!
-//! `pdfdoc` is the only module of byblos that reaches pdf-rs. Everything above it speaks in the
+//! `pdfdoc` is the module of byblos that reaches pdf-rs. Everything above it speaks in the
 //! types declared here, so replacing the PDF library is a change to this module alone.
+//! The exception is [`crate::decrypt`], which edits pdf-rs's object table itself.
 //!
 //! The module tree has one file per Go file; each file holds the methods of [`Doc`] that its Go
 //! file declared:

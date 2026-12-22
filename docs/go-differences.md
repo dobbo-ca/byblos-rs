@@ -127,6 +127,10 @@ difference below says otherwise.
   printable ASCII; `stamp_text_layer` refuses only control characters
   ([decisions/unicode-text-layer.md](decisions/unicode-text-layer.md)). An ASCII-only layer is
   written as Go writes it.
+- **`decrypt::decrypt` has no Go counterpart.** It writes a file that opens with the empty
+  password without `/Encrypt`; `optimize` and `stamp_text_layer` still encrypt, as Go does.
+  Unlike the decrypt of pdf-go it also removes `Crypt` stream filters, and it refuses an `/EFF`
+  other than `/StmF`.
 
 ## Not checked yet
 

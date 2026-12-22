@@ -43,6 +43,7 @@ build-and-inspect helper.
 | `flatten` | `Document::flatten_page`, page 1 at 36 dpi | asserts the peak is under `max_alloc` + 64 MiB |
 | `pdf_function` | `Document::flatten_page` of a page that paints and draws an image in a DeviceN space; the first byte picks the number of colorants and the alternate space, the rest is the object of the tint transform | asserts the peak is under `max_alloc` + 64 MiB |
 | `optimize` | `optimize::optimize` with linearize and JPEG recompress (q75) on | |
+| `decrypt` | `decrypt::decrypt` | |
 | `stamp` | `stamp::stamp_text_layer` with a fixed one-word layer on pages 1 and 2 | a 2 s watchdog sets the cancel flag, as a defensive bound: a repaired xref can claim object number ~10^10, and pdf-go's writer walks `0..Size`; the pinned pdf-rs visits only the xref table's numbers |
 | `replace_images` | `inspect`, then `substitute::replace_images` for every substitutable image, as a 1x1 grey pixel | |
 | `build_from_pages` | `editpages::build_from_pages` over one fuzzed source, pages 2 and 1; rotate and straighten from the last two bytes | |
@@ -83,7 +84,7 @@ Seeds are `tests/fuzz/seeds/<target>/` (committed). Where they come from:
 | `pdf_function` | functions of each type by hand, in the input layout of the target |
 | `sfnt` | the small fonts in `tests/data/sfnt` |
 | `cff`, `type1` | CFF programs from the corpus PDFs; a Type 1 program built by hand (raw and PFB) |
-| `inspect`, `extract`, `open_document`, `render`, `optimize`, `stamp`, `replace_images`, `provenance` | PDFs of at most 120 KB from `tests/data/real`, `straighten` and `encrypt-census` (`stamp` etc. start from `test.pdf`; `stamp` and `build_from_pages` also from the multi-page `bookletTestA6.pdf` and `zineTest.pdf`, because both targets ask for page 2) |
+| `inspect`, `extract`, `open_document`, `render`, `optimize`, `stamp`, `replace_images`, `provenance`, `decrypt` | PDFs of at most 120 KB from `tests/data/real`, `straighten` and `encrypt-census` (`stamp` etc. start from `test.pdf`; `decrypt` has the two `encrypt-census` files; `stamp` and `build_from_pages` also from the multi-page `bookletTestA6.pdf` and `zineTest.pdf`, because both targets ask for page 2) |
 
 The image also builds `tests/fuzz/seeds/data` from the small inputs in `tests/data` and a sample
 of the oracle's `-gen` output. `fuzz.yml` adds it as a seed dir to every target that reads a file
