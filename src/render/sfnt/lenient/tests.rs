@@ -405,3 +405,37 @@ fn damaged_programs_are_refused_or_lose_glyphs() {
     font[loca + 4..loca + 6].copy_from_slice(&[0xff, 0xff]);
     assert_eq!(TrueType::parse(font).unwrap().measure(1), None);
 }
+
+/// An OpenType program of the tables `tables`, as they are.
+pub(crate) fn opentype(tables: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let mut out = b"OTTO".to_vec();
+    be16(&mut out, tables.len());
+    out.resize(12, 0);
+    let mut start = 12 + 16 * tables.len();
+    for (tag, data) in tables {
+        out.extend_from_slice(*tag);
+        out.extend_from_slice(&[0; 4]);
+        out.extend_from_slice(&(start as u32).to_be_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        start += data.len();
+    }
+    for (_, data) in tables {
+        out.extend_from_slice(data);
+    }
+    out
+}
+
+#[test]
+fn the_cff_table_of_an_opentype_program() {
+    let mut head = vec![0; 54];
+    head[18..20].copy_from_slice(&2048u16.to_be_bytes());
+    let cff = (b"CFF ", vec![1, 2, 3]);
+    let whole = opentype(&[(b"head", head), cff.clone()]);
+    assert_eq!(cff_table(&whole), Some((&[1, 2, 3][..], Some(2048))));
+    assert_eq!(cff_table(&opentype(&[cff])), Some((&[1, 2, 3][..], None)));
+    assert_eq!(cff_table(&opentype(&[])), None);
+    assert_eq!(cff_table(&truetype(&[], &[(b"CFF ", vec![1])])), None);
+    for len in 0..whole.len() {
+        let _ = cff_table(&whole[..len]);
+    }
+}

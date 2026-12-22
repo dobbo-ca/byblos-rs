@@ -6,9 +6,9 @@
 //! visible, with a comment that says why.
 //!
 //! Supported so far: path fills and strokes, clip paths, DeviceGray, DeviceRGB and DeviceCMYK,
-//! images with their masks, Form XObjects, and filled or invisible text in Type 1 and TrueType
-//! fonts. Other fonts, stroked text, shadings, patterns, other transparency, annotations and
-//! optional content are refused. There is no colour management: CMYK is converted the naive way,
+//! images with their masks, Form XObjects, and filled or invisible text in Type 1, TrueType and
+//! composite fonts. Other fonts, stroked text, shadings, patterns, other transparency, annotations
+//! and optional content are refused. There is no colour management: CMYK is converted the naive way,
 //! and an ICC profile is taken for the device space with as many components.
 //!
 //! The entry point is [`Document::flatten_page`](crate::opendoc::Document::flatten_page).

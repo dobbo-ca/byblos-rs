@@ -1,0 +1,84 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /H 5 0 R /V 6 0 R /C 7 0 R /N 8 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 262 >>
+stream
+BT /H 36 Tf 72 700 Td 2 Tc <00010001> Tj [<0001> -500 <0001>] TJ 0 Tc ET
+BT /V 36 Tf 300 600 Td <00010002> Tj 90 Tz [<0001> 200 <0001>] TJ 100 Tz ET
+BT /C 36 Tf 72 500 Td 5 Tw <418001> Tj 3 Tr <4141> Tj 0 Tr <41> Tj ET
+BT /N 36 Tf 3 Tr 72 300 Td <30423044> Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type0 /BaseFont /AAAAAA+Test /Encoding /Identity-H /DescendantFonts [9 0 R] >>
+endobj
+6 0 obj
+<< /Type /Font /Subtype /Type0 /BaseFont /AAAAAA+Test /Encoding /Identity-V /DescendantFonts [10 0 R] >>
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type0 /BaseFont /AAAAAA+Test /Encoding 11 0 R /DescendantFonts [10 0 R] >>
+endobj
+8 0 obj
+<< /Type /Font /Subtype /Type0 /BaseFont /Mincho /Encoding /UniJIS-UTF16-H /DescendantFonts [<< /Type /Font /Subtype /CIDFontType0 /BaseFont /Mincho /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 0 >> >>] >>
+endobj
+9 0 obj
+<< /Type /Font /Subtype /CIDFontType2 /BaseFont /AAAAAA+Test /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 13 0 R /DW 800 /CIDToGIDMap /Identity >>
+endobj
+10 0 obj
+<< /Type /Font /Subtype /CIDFontType2 /BaseFont /AAAAAA+Test /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 13 0 R /W [1 [800] 2 3 700] /DW2 [880 -900] /W2 [2 [-800 350 800]] /CIDToGIDMap 12 0 R >>
+endobj
+11 0 obj
+<< /Type /CMap /CMapName /X /Length 188 >>
+stream
+begincmap /CMapName /X def /WMode 0 def
+2 begincodespacerange <00> <7f> <8000> <80ff> endcodespacerange
+1 begincidchar <41> 1 endcidchar
+1 begincidrange <8000> <80ff> 1 endcidrange
+endcmap
+endstream
+endobj
+12 0 obj
+<< /Filter /ASCIIHexDecode /Length 13 >>
+stream
+000000010001>
+endstream
+endobj
+13 0 obj
+<< /Type /FontDescriptor /FontName /AAAAAA+Test /Flags 4 /FontBBox [0 0 700 700] /ItalicAngle 0 /Ascent 700 /Descent 0 /CapHeight 700 /StemV 80 /FontFile2 14 0 R >>
+endobj
+14 0 obj
+<< /Filter /ASCIIHexDecode /Length 769 >>
+stream
+000100000008008000030000636d6170000000000000008c00000018676c796600000000000000a40000002e6865616400000000000000d40000003868686561000000000000010c00000024686d74780000000000000130000000086c6f63610000000000000138000000086d617870000000000000014000000020706f737400000000000001600000002000000001000100000000000c0006000c0000004100010001000100640000025802bc000500000101010101010064000000c80000012c0000000002bc0000fe0c0000ff38000000000001000000010000000000005f0f3cf5000103e8000000000000000000000000000000000000000002bc02bc000000080002000000000000000100000320ff38000003200000000002bc0001000000000000000000000000000000020320000003200064000000000017000000010000000200060001000000000002000000000000000000000000000000000003000000000000000000000000000000000000000000000000000000000000>
+endstream
+endobj
+xref
+0 15
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000267 00000 n 
+0000000580 00000 n 
+0000000699 00000 n 
+0000000819 00000 n 
+0000000934 00000 n 
+0000001177 00000 n 
+0000001384 00000 n 
+0000001641 00000 n 
+0000001906 00000 n 
+0000001994 00000 n 
+0000002175 00000 n 
+trailer
+<< /Size 15 /Root 1 0 R >>
+startxref
+3020
+%%EOF

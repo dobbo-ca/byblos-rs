@@ -35,7 +35,7 @@ mod truetype;
 pub(crate) use cmap::mac_roman_decode;
 #[cfg(test)]
 pub(crate) use lenient::tests as truetype_font;
-pub(crate) use lenient::{TrueType, mac_roman_names};
+pub(crate) use lenient::{TrueType, cff_table, mac_roman_names};
 
 use crate::limits::Limits;
 use fixed::{Int26_6, Point26_6};

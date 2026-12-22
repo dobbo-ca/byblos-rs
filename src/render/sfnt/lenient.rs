@@ -126,6 +126,33 @@ fn format4(t: &[u8], code: u16) -> Option<u16> {
     }
 }
 
+/// Where each table of the program `src` is, as far as `src` goes. The first of a tag counts.
+fn directory(src: &[u8]) -> Option<HashMap<[u8; 4], Range<usize>>> {
+    let mut tables: HashMap<[u8; 4], Range<usize>> = HashMap::new();
+    let records = src.get(12..)?.as_chunks::<16>().0;
+    for r in records.iter().take(usize::from(at(src, 4)?)) {
+        let start = u32(&r[8..]) as usize;
+        let end = start.saturating_add(u32(&r[12..]) as usize);
+        if start <= src.len() {
+            let table = start..end.min(src.len());
+            tables.entry([r[0], r[1], r[2], r[3]]).or_insert(table);
+        }
+    }
+    Some(tables)
+}
+
+/// The `CFF ` table of the OpenType program `src`, and the units per em of its `head`, which a
+/// program in a PDF may leave out.
+pub(crate) fn cff_table(src: &[u8]) -> Option<(&[u8], Option<u16>)> {
+    if !src.starts_with(b"OTTO") {
+        return None;
+    }
+    let tables = directory(src)?;
+    let cff = src.get(tables.get(b"CFF ")?.clone())?;
+    let head = tables.get(b"head").and_then(|r| src.get(r.clone()));
+    Some((cff, head.and_then(|head| at(head, 18))))
+}
+
 /// A TrueType program. The glyph data stays inside the program.
 pub(crate) struct TrueType {
     font: Font,
@@ -148,16 +175,7 @@ impl TrueType {
         if !matches!(u32(&src), 0x0001_0000 | 0x7472_7565) {
             return None;
         }
-        let mut tables: HashMap<[u8; 4], Range<usize>> = HashMap::new();
-        let records = src.get(12..)?.as_chunks::<16>().0;
-        for r in records.iter().take(usize::from(at(&src, 4)?)) {
-            let start = u32(&r[8..]) as usize;
-            let end = start.saturating_add(u32(&r[12..]) as usize);
-            if start <= src.len() {
-                let table = start..end.min(src.len());
-                tables.entry([r[0], r[1], r[2], r[3]]).or_insert(table);
-            }
-        }
+        let tables = directory(&src)?;
         let find = |tag: &[u8; 4]| tables.get(tag).cloned().unwrap_or(0..0);
         let table = |tag: &[u8; 4]| src.get(find(tag)).unwrap_or(&[]);
 

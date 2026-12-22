@@ -156,6 +156,20 @@ const FIXTURES: &[(&str, &str)] = &[
     ("truetype-symbol", "BT /SYM 48 Tf 12 48 Td (ABC) Tj ET"),
     // The left side bearings are not those of the outlines, which move to meet them.
     ("text-side-bearing", "BT /BEAR 48 Tf 12 48 Td (ABC) Tj ET"),
+    // The composite fonts are those of `composite_fonts`.
+    (
+        "cid-truetype",
+        "BT /CIDT 48 Tf 12 48 Td <000100020003> Tj ET",
+    ),
+    ("cid-cmap", "BT /CIDC 48 Tf 12 48 Td <418100810a> Tj ET"),
+    (
+        "cid-vertical",
+        "BT /CIDV 36 Tf 72 140 Td <000a0014001e> Tj ET",
+    ),
+    (
+        "cid-opentype",
+        "BT /CIDO 48 Tf 12 48 Td <000100020003> Tj ET",
+    ),
 ];
 
 /// The fixtures compared again at the production resolutions, with the tighter radius.
@@ -318,6 +332,37 @@ fn contour(points: &[(i16, i16)], on: impl Fn(usize) -> bool) -> Vec<u8> {
     out
 }
 
+/// The tables `head` and `hhea` of a program of 1000 units per em and four glyphs.
+fn headers() -> [Vec<u8>; 2] {
+    let mut head = words(&[1, 0, 1, 0, 0, 0, 0x5f0f, 0x3cf5, 1, 1000]);
+    head.extend([0; 16]);
+    head.extend(words(&[0, 0, 700, 700, 0, 8, 2, 0, 0]));
+    let mut hhea = words(&[1, 0, 800, -200, 0, 800, 0, 0, 700, 1]);
+    hhea.extend([0; 14]);
+    hhea.extend(words(&[4]));
+    [head, hhea]
+}
+
+/// A program that starts with `version` and has the tables `tables`, sorted by tag.
+fn sfnt(version: [u8; 4], tables: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let n = tables.len();
+    let log = n.ilog2();
+    let range = 16 << log;
+    let mut out = version.to_vec();
+    out.extend(words(&[n as i16, range, log as i16, 16 * n as i16 - range]));
+    let mut data = Vec::new();
+    for (tag, table) in tables {
+        out.extend(tag.as_bytes());
+        out.extend([0; 4]);
+        out.extend(((12 + n * 16 + data.len()) as u32).to_be_bytes());
+        out.extend((table.len() as u32).to_be_bytes());
+        data.extend(table);
+        data.resize(data.len().next_multiple_of(4), 0);
+    }
+    out.extend(data);
+    out
+}
+
 /// A TrueType program with an L, a disc and the two together for the codes A, B and C, in the
 /// `cmap` subtable of `platform` and `encoding`. `bearings` are the left side bearings.
 fn truetype(platform: i16, encoding: i16, bearings: [i16; 3]) -> Vec<u8> {
@@ -353,12 +398,7 @@ fn truetype(platform: i16, encoding: i16, bearings: [i16; 3]) -> Vec<u8> {
         loca.extend(words(&[(glyf.len() / 2) as i16]));
         hmtx.extend(words(&[800, bearing]));
     }
-    let mut head = words(&[1, 0, 1, 0, 0, 0, 0x5f0f, 0x3cf5, 1, 1000]);
-    head.extend([0; 16]);
-    head.extend(words(&[0, 0, 700, 700, 0, 8, 2, 0, 0]));
-    let mut hhea = words(&[1, 0, 800, -200, 0, 800, 0, 0, 700, 1]);
-    hhea.extend([0; 14]);
-    hhea.extend(words(&[4]));
+    let [head, hhea] = headers();
     let mut maxp = words(&[1, 0, 4, 8, 1, 14, 2, 2]);
     maxp.extend([0; 12]);
     maxp.extend(words(&[2, 1]));
@@ -389,18 +429,118 @@ fn truetype(platform: i16, encoding: i16, bearings: [i16; 3]) -> Vec<u8> {
         ("maxp", maxp),
         ("post", post),
     ];
-    let mut out = words(&[1, 0, 8, 128, 3, 0]);
-    let mut data = Vec::new();
-    for (tag, table) in tables {
-        out.extend(tag.as_bytes());
-        out.extend([0; 4]);
-        out.extend((12 + 8 * 16 + data.len() as u32).to_be_bytes());
-        out.extend((table.len() as u32).to_be_bytes());
-        data.extend(table);
-        data.resize(data.len().next_multiple_of(4), 0);
+    sfnt([0, 1, 0, 0], &tables)
+}
+
+/// An INDEX of a CFF program.
+fn index(items: &[Vec<u8>]) -> Vec<u8> {
+    let mut end = 1;
+    let mut out = words(&[items.len() as i16]);
+    // The size of an offset.
+    out.push(2);
+    out.extend(words(&[end]));
+    for item in items {
+        end += item.len() as i16;
+        out.extend(words(&[end]));
     }
-    out.extend(data);
+    out.extend(items.concat());
     out
+}
+
+/// A number of a DICT, always five bytes long.
+fn long(v: usize) -> Vec<u8> {
+    let mut out = vec![29];
+    out.extend((v as u32).to_be_bytes());
+    out
+}
+
+/// A Type 2 charstring: the operands and the operator of each step.
+fn charstring(steps: &[(&[i16], u8)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (operands, operator) in steps {
+        for v in *operands {
+            out.push(28);
+            out.extend(v.to_be_bytes());
+        }
+        out.push(*operator);
+    }
+    out
+}
+
+/// A CID-keyed CFF program with an L, a disc and a triangle for the three CIDs `cids`. The first
+/// two are each the first subroutine of a font DICT.
+fn cid_cff(cids: [u8; 3]) -> Vec<u8> {
+    // The operators are rlineto 5, vlineto 7, rrcurveto 8, callsubr 10, return 11, endchar 14 and
+    // rmoveto 21.
+    let l: &[i16] = &[700, 200, -500, 300, -200];
+    let l = charstring(&[(&[100, 0], 21), (l, 7), (&[], 11)]);
+    let quarters = [
+        [0, 193, 157, 157, 193, 0],
+        [193, 0, 157, -157, 0, -193],
+        [0, -193, -157, -157, -193, 0],
+        [-193, 0, -157, 157, 0, 193],
+    ];
+    let disc = charstring(&[(&[0, 350], 21), (&quarters.concat(), 8), (&[], 11)]);
+    let called = charstring(&[(&[-107], 10), (&[], 14)]);
+    let triangle: &[i16] = &[500, 0, -250, 700];
+    let triangle = charstring(&[(&[100, 0], 21), (triangle, 5), (&[], 14)]);
+    let glyphs = index(&[vec![14], called.clone(), called, triangle]);
+    let strings = index(&[b"Adobe".to_vec(), b"Identity".to_vec()]);
+
+    let top = |places: [usize; 4]| {
+        let [charset, select, array, glyphs] = places.map(long);
+        let ros = [long(391), long(392), long(0), vec![12, 30]];
+        let bbox = [long(0), long(0), long(700), long(700), vec![5]];
+        let cid = [array, vec![12, 36], select, vec![12, 37]];
+        let rest = [charset, vec![15], glyphs, vec![17]];
+        let all = [ros.concat(), bbox.concat(), cid.concat(), rest.concat()];
+        index(&[all.concat()])
+    };
+    // The size and the place of a Private DICT, which has only the place of its subroutines.
+    let dict = |private: usize| [long(6), long(private), vec![18]].concat();
+    let private = |subr| [long(6), vec![19], index(&[subr])].concat();
+    let (l, disc) = (private(l), private(disc));
+
+    let mut out = vec![1, 0, 4, 2];
+    out.extend(index(&[b"CID".to_vec()]));
+    let charset = out.len() + top([0; 4]).len() + strings.len() + 2;
+    let select = charset + 7;
+    let charstrings = select + 5;
+    let array = charstrings + glyphs.len();
+    let first = array + index(&[dict(0), dict(0)]).len();
+    out.extend(top([charset, select, array, charstrings]));
+    out.extend(strings);
+    // No global subroutines.
+    out.extend([0, 0]);
+    let [a, b, c] = cids;
+    out.extend([0, 0, a, 0, b, 0, c]);
+    out.extend([0, 0, 0, 1, 0]);
+    out.extend(glyphs);
+    out.extend(index(&[dict(first), dict(first + l.len())]));
+    out.extend(l);
+    out.extend(disc);
+    out
+}
+
+/// The program of [`cid_cff`] in an OpenType program. Its CIDs are its glyph indices: the
+/// reference renderer takes a CID for a glyph index here, whatever the charset says.
+fn opentype() -> Vec<u8> {
+    let [head, hhea] = headers();
+    // A font engine may refuse a program without these two: the segment that ends a Unicode
+    // `cmap`, and a `post` without names.
+    let cmap = words(&[0, 1, 3, 1, 0, 12, 4, 24, 0, 2, 2, 0, 0, -1, 0, -1, 1, 0]);
+    let mut post = words(&[3, 0]);
+    post.extend([0; 28]);
+    let tables = [
+        ("CFF ", cid_cff([1, 2, 3])),
+        ("cmap", cmap),
+        ("head", head),
+        ("hhea", hhea),
+        ("hmtx", words(&[800, 0].repeat(4))),
+        ("maxp", words(&[0, 0x5000, 4])),
+        ("post", post),
+    ];
+    sfnt(*b"OTTO", &tables)
 }
 
 /// The fonts every fixture can use, by name: the entries of the font dictionary, the flags and key
@@ -439,6 +579,79 @@ fn fonts() -> Vec<(&'static str, String, &'static str, Vec<u8>)> {
             truetype(3, 0, [0, 50, 0]),
         ),
     ]
+}
+
+/// The descriptor of the font `name`: `entries` ends with the key of the program, object `program`.
+fn font_descriptor(name: &str, entries: &str, program: usize) -> String {
+    format!(
+        "<< /Type /FontDescriptor /FontName /{name} /FontBBox [-200 -300 1200 1000] \
+         /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 \
+         {entries} {program} 0 R >>"
+    )
+}
+
+/// The composite fonts every fixture can use: their entries of the font resources, and their
+/// objects from number `first`.
+fn composite_fonts(first: usize) -> (String, Vec<String>) {
+    const CFF: &str = "/Subtype /CIDFontType0C";
+    const OPEN: &str = "/Subtype /OpenType";
+    let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
+                /CMapName /X def /CMapType 1 def /WMode 0 def\n\
+                2 begincodespacerange <00> <7f> <8100> <81ff> endcodespacerange\n\
+                1 begincidchar <41> 10 endcidchar\n\
+                1 begincidrange <8100> <811f> 20 endcidrange\n\
+                endcmap end end";
+    let glyphs = hex(&words(&[0, 3, 2, 1]));
+    let mut objects = vec![
+        stream("/Type /CMap /CMapName /X", cmap),
+        stream("/Filter /ASCIIHexDecode", &glyphs),
+    ];
+    let coded = format!("{first} 0 R");
+    let coded = coded.as_str();
+    let mapped = format!("/Subtype /CIDFontType2 /CIDToGIDMap {} 0 R", first + 1);
+    let keyed = "/Subtype /CIDFontType0 /W [20 [800]]".to_string();
+    let down = format!("{keyed} /DW2 [800 -750] /W2 [20 [-650 350 700]]");
+    let flat = "/Identity-H";
+    let outlines = truetype(3, 1, [100, 0, 100]);
+    let fonts = [
+        ("CIDT", flat, mapped, "/FontFile2", "", outlines),
+        (
+            "CIDC",
+            coded,
+            keyed.clone(),
+            "/FontFile3",
+            CFF,
+            cid_cff([10, 20, 30]),
+        ),
+        (
+            "CIDV",
+            "/Identity-V",
+            down,
+            "/FontFile3",
+            CFF,
+            cid_cff([10, 20, 30]),
+        ),
+        ("CIDO", flat, keyed, "/FontFile3", OPEN, opentype()),
+    ];
+    let mut names = String::new();
+    for (name, encoding, cid, key, kind, program) in fonts {
+        let n = first + objects.len();
+        names += &format!(" /{name} {n} 0 R");
+        objects.push(format!(
+            "<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding {encoding} \
+             /DescendantFonts [{} 0 R] >>",
+            n + 1
+        ));
+        objects.push(format!(
+            "<< /Type /Font /BaseFont /{name} {cid} /DW 700 /FontDescriptor {} 0 R \
+             /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>",
+            n + 2
+        ));
+        objects.push(font_descriptor(name, &format!("/Flags 4 {key}"), n + 3));
+        let dict = format!("/Filter /ASCIIHexDecode {kind}");
+        objects.push(stream(&dict, &hex(&program)));
+    }
+    (names, objects)
 }
 
 /// An image XObject of `side` by `side`, its data in ASCIIHex before any of `filters`.
@@ -505,7 +718,7 @@ fn images() -> Vec<(&'static str, String)> {
 }
 
 /// A one page document with `content`, the form `/F0`, the images of `images` and the fonts of
-/// `fonts`.
+/// `fonts` and `composite_fonts`.
 fn pdf(content: &str) -> Vec<u8> {
     let form = "/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Matrix [1 0 0 1 10 10]";
     let images = images();
@@ -526,12 +739,7 @@ fn pdf(content: &str) -> Vec<u8> {
              /Widths [{widths}] /FontDescriptor {} 0 R >>",
             first + 1
         ));
-        font_objects.push(format!(
-            "<< /Type /FontDescriptor /FontName /{name} /FontBBox [-200 -300 1200 1000] \
-             /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 \
-             {descriptor} {} 0 R >>",
-            first + 2
-        ));
+        font_objects.push(font_descriptor(name, descriptor, first + 2));
         let data = hex(&program);
         let kind = if descriptor.ends_with("FontFile3") {
             "/Subtype /Type1C".to_string()
@@ -541,6 +749,9 @@ fn pdf(content: &str) -> Vec<u8> {
         let dict = format!("/Filter /ASCIIHexDecode {kind}");
         font_objects.push(stream(&dict, &data));
     }
+    let (names, composite) = composite_fonts(6 + images.len() + font_objects.len());
+    font_names += &names;
+    font_objects.extend(composite);
     let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
