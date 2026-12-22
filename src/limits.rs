@@ -88,8 +88,8 @@ pub struct Limits {
     /// Caps the work of one `Document::flatten_page` (`raster-work`): one unit per token and
     /// source byte, active edge per row, painted pixel and image sample read, 64 or more per piece
     /// of a stroke, the decoding of an image by its size, the reading of a font program and of each
-    /// glyph drawn, and the functions of a colour space for each colour. It has no Go
-    /// counterpart. Default 1 << 31.
+    /// glyph drawn, the functions of a colour space for each colour, and the pixels of the canvas
+    /// of each transparency group and soft mask. It has no Go counterpart. Default 1 << 31.
     pub max_raster_work: i64,
     /// Caps `q` nesting in the content walk and the render (`q-depth`). Default (0): 1024.
     pub max_gstate_depth: i64,

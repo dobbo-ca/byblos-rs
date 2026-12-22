@@ -93,6 +93,15 @@ pub struct StrictPage {
     pub knockout: bool,
 }
 
+/// The attributes of a transparency group (ISO 32000-1 table 147).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct StrictGroup {
+    /// `/I`.
+    pub(crate) isolated: bool,
+    /// `/K`.
+    pub(crate) knockout: bool,
+}
+
 /// One annotation, read strictly.
 #[derive(Debug, Clone)]
 pub struct StrictAnnot {
@@ -406,7 +415,8 @@ impl Doc {
         }
         let res = self.strict_dict(&inh, b"Resources")?;
         let scope = self.add_scope(res, -1);
-        let knockout = self.strict_group(&pd, |_| Ok(()))?.unwrap_or(false);
+        let group = self.strict_group(&pd, |_| Ok(()))?;
+        let knockout = group.is_some_and(|g| g.knockout);
 
         let elements = match self.strict_entry(&pd, b"Contents")? {
             None => Array::new(),
@@ -831,8 +841,7 @@ impl Doc {
         self.strict_flag(&form, b"NeedAppearances", &mut |_| Ok(()))
     }
 
-    /// The transparency group of the page or form `dict`: whether it is a knockout group. `None`
-    /// when it has none.
+    /// The transparency group of the page or form `dict`; `None` when it has none.
     ///
     /// # Errors
     /// As [`Doc::strict_need_appearances`].
@@ -840,11 +849,15 @@ impl Doc {
         &mut self,
         dict: &Dict,
         mut charge: impl FnMut(&Dict) -> Result<()>,
-    ) -> Result<Option<bool>> {
-        match dict.find(b"Group") {
-            None | Some(Object::Null) => Ok(None),
-            Some(group) => self.strict_flag(group, b"K", &mut charge).map(Some),
-        }
+    ) -> Result<Option<StrictGroup>> {
+        let group = match dict.find(b"Group") {
+            None | Some(Object::Null) => return Ok(None),
+            Some(group) => group,
+        };
+        Ok(Some(StrictGroup {
+            isolated: self.strict_flag(group, b"I", &mut charge)?,
+            knockout: self.strict_flag(group, b"K", &mut charge)?,
+        }))
     }
 
     /// The boolean `key` of the dictionary that `o` is or refers to, false when absent. The

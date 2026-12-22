@@ -232,9 +232,10 @@ file that has not landed yet is listed so that the notice is in place when it do
 6. hayro-interpret 0.10.0 (Apache-2.0 OR MIT), from https://github.com/LaurenzV/hayro,
    commit 3edadef18b22fa36c9e836306beac99282fa1ff7.
 
-   Ported file:
+   Ported files:
 
        src/render/archival/function.rs    src/function (the PDF function types 0, 2, 3 and 4)
+       src/render/archival/group.rs       src/x_object/soft_mask.rs (reading a soft mask)
 
    Taken under the Apache License, Version 2.0 (see LICENSE). The text of its MIT licence, with
    the copyright notice:

@@ -38,3 +38,16 @@ The `space-*` fixtures paint three colours in each colour space that is not a de
 Separation and DeviceN spaces with a function of each type. The calibrated spaces have gammas and
 primaries close to those of sRGB, because not every renderer looks at them. An ICC profile has no
 fixture: `flatten_page` does not read it, and a reference that does would compare two profiles.
+
+The `blend-*` fixtures paint a bar in each blend mode over three opaque colours. None blends with
+bare paper: the page is an isolated group (ISO 32000-1 11.4.7), so nothing is there to blend with,
+while a renderer that starts from a white canvas blends with white. Unit tests assert our side.
+
+`Hue` and `Saturation` have no page here. The reference renderer loses the middle component when it
+sets a saturation: a source of (0.3, 0.5, 0.6) with `Hue` over (0.9, 0.3, 0.2) gives (103, 103, 255)
+there, and the formulas of 11.3.5.3 give (30, 149, 208), which is what we draw to within one level.
+The unit tests of the blend modes assert both.
+The `group-*` fixtures paint a group at a half, isolated and not, and the `mask-*` ones paint
+through a soft mask of each kind. The luminosity of a mask is taken from the sRGB pixels also for
+CalGray and CalRGB mask groups, which ISO 32000-1 11.5.3 would compute from Y. This is a deliberate
+choice that matches common renderers.

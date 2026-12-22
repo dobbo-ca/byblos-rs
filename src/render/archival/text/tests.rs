@@ -63,12 +63,15 @@ fn read<T>(
     let (lim, never) = (Limits::default(), AtomicBool::new(false));
     let mut d = open(&pdf("", "", objs), &lim, &never).unwrap();
     let mem = d.ctx.xref.mem().clone();
+    let canvas = Canvas::new((0, 0, 1, 1), NOTHING, &lim, &mem);
+    let Ok(canvas) = canvas else {
+        panic!("one pixel");
+    };
     let mut r = Raster {
         d: &mut d,
         lim,
         path_held: mem.hold(),
         spaces_held: mem.hold(),
-        stamps_held: mem.hold(),
         mem,
         meter: Meter {
             used: 0,
@@ -77,12 +80,11 @@ fn read<T>(
         },
         points: Budget::new(&lim),
         bends: Vec::new(),
-        image: Rgba::new(Rect::new(0, 0, 1, 1), &lim).unwrap(),
+        canvas,
         forms: 0,
         spaces: HashMap::new(),
         fonts: HashMap::new(),
         font_bytes: 0,
-        stamps: Vec::new(),
         last_stamp: 0,
     };
     let font = Object::Ref(Ref {

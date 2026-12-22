@@ -93,14 +93,16 @@ pub(super) struct TextObject {
     line: Matrix,
     /// Invisible text of unknown width was shown, so the position is not known.
     lost: bool,
-    /// That of the last glyph, while they knock each other out.
+    /// That of the last glyph, while they knock each other out, and the soft mask it was painted
+    /// through.
     brush: Option<Brush>,
+    mask: Option<Rc<SoftMask>>,
 }
 
 impl TextObject {
-    /// Whether it holds glyphs that are not opaque and knock each other out.
+    /// Whether it holds glyphs that are not plain and knock each other out.
     pub(super) fn translucent(&self) -> bool {
-        self.brush.is_some_and(|b| b.rgba[3] < u8::MAX)
+        self.brush.is_some_and(|b| b.stamp != 0)
     }
 
     fn set(&mut self, m: Matrix) -> Flow<()> {
@@ -314,6 +316,7 @@ impl Raster<'_> {
                     line: IDENTITY,
                     lost: false,
                     brush: None,
+                    mask: None,
                 };
                 if text.replace(object).is_some() {
                     return refuse("text-object");
@@ -472,16 +475,18 @@ impl Raster<'_> {
         }
         let rgba = gs.fill.under(gs.fill_alpha);
         if let Some(last) = text.brush {
-            if last.rgba == rgba {
+            let same_mask = text.mask.as_ref().map(Rc::as_ptr) == gs.mask.as_ref().map(Rc::as_ptr);
+            if last.rgba == rgba && last.blend == gs.blend && same_mask {
                 return Ok(last);
             }
             // What was below the glyphs before is not kept.
-            if last.rgba[3] < u8::MAX || gs.fill_alpha < u8::MAX {
+            if last.stamp != 0 || !gs.plain(gs.fill_alpha) {
                 return refuse("text-knockout");
             }
         }
         let brush = self.brush(&gs.fill, gs.fill_alpha, gs)?;
         text.brush = Some(brush);
+        text.mask = gs.mask.clone();
         Ok(brush)
     }
 
