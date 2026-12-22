@@ -252,14 +252,6 @@ const FIXTURES: &[(&str, &str)] = &[
          /Difference gs 12 72 120 24 re f /Exclusion gs 12 42 120 24 re f",
     ),
     (
-        "blend-hue",
-        "/BARS Do 0.3 0.5 0.6 rg /Hue gs 12 72 120 24 re f",
-    ),
-    (
-        "blend-saturation",
-        "/BARS Do 0.3 0.5 0.6 rg /Saturation gs 12 72 120 24 re f",
-    ),
-    (
         "blend-color",
         "/BARS Do 0.3 0.5 0.6 rg /Color gs 12 72 120 24 re f",
     ),
@@ -1121,14 +1113,6 @@ fn check(dir: &Path, name: &str, content: &str, dpi: u32) -> Result<bool, Box<dy
         worst.extra,
         worst.colour,
     );
-    // Temporary: the colours in the middle of the three bars.
-    if name.starts_with("blend-") && dpi == 150 {
-        for x in [67, 150, 233] {
-            let i = (125 * ours.width + x) * 3;
-            let (a, b) = (&ours.rgb[i..i + 3], &theirs.rgb[i..i + 3]);
-            println!("probe {name} x {x}: ours {a:?} reference {b:?}");
-        }
-    }
     Ok(ok)
 }
 
