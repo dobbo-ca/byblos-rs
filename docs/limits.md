@@ -48,7 +48,7 @@ depends on another is also 0, which means "derive it", as Go's zero value does:
 | `max_raster_side`, `max_raster_pixels` | 20 000; 1 << 26 | the `render_page` and `flatten_page` canvas: `Limit("raster-side")`, `Limit("raster-pixels")` |
 | `max_render_font_bytes` | 16 MiB | font bytes one render retains; past it the render skips fonts and carries on |
 | `max_path_points`, `max_fill_work` | 1 << 21; 1 << 28 | render path points and scanline work: `Limit("path-points")`, `Limit("fill-work")` |
-| `max_raster_work` | 1 << 31 | work of one `Document::flatten_page`: tokens, source bytes, resource dictionary keys searched, active edges per row and painted pixels, summed (`raster-work`). `flatten_page` reports this cap and every other cap on the page as `Unrenderable`, not as `Limit`. No Go counterpart |
+| `max_raster_work` | 1 << 31 | work of one `Document::flatten_page`: tokens, source bytes, resource dictionary keys searched, active edges per row, painted pixels, and 64 plus 8 per point for each piece of a stroke, summed (`raster-work`). `flatten_page` reports this cap and every other cap on the page as `Unrenderable`, not as `Limit`. No Go counterpart |
 | `max_gstate_depth`, `max_form_depth`, `max_form_invocations` | 0 (in force 1024; 8; 4096) | `q` nesting, Form XObject nesting and invocations: `Limit("q-depth")`, `Limit("form-depth")`, `Limit("form-invocations")` |
 | `max_operands`, `max_text_shows`, `max_paints` | 8192; 1 << 16; 1 << 18 | pending operands, recorded text shows and paints; past them the walk stops recording and carries on |
 | `max_alloc` | 4 GiB | bytes, the enforced peak of one call, all threads and nested crates: `Error::Alloc` |
@@ -143,7 +143,7 @@ is the trailer `/Size`; pass `objects()` where Go's `defaultConfig` runs without
 | `render_page` | `render_page`, page 1, 400 px | the same five |
 | `optimize`, `optimize-linearize-recompress` | `optimize` | the same five |
 | `stamp` | `stamp_text_layer` | the same five |
-| `flatten_page` | `Document::flatten_page`, page 1, 100 dpi | `tests/fuzz/seeds/flatten/fills.pdf` |
+| `flatten_page`, `flatten-strokes` | `Document::flatten_page`, page 1, 100 dpi | `tests/fuzz/seeds/flatten/{fills,stroke}.pdf` |
 | `sauvola` | `sauvola` | 800 x 1000 RGBA page |
 | `downsample-rgb`, `downsample-1bit` | `downsample` 300 to 150 dpi | 800 x 1000 RGBA; 800 x 1000 grey, declared 1 bit |
 | `quantize-png`, `quantize-indexed` | `quantize_png`, `quantize_indexed`, 16 and 256 colours | 800 x 1000 RGBA |

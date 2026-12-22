@@ -5,13 +5,14 @@
 //! silence: an early return without paint is only for what the PDF specification says is not
 //! visible, with a comment that says why.
 //!
-//! Supported so far: path fills, clip paths, DeviceGray, DeviceRGB and DeviceCMYK, and Form
-//! XObjects. Strokes, text, images, shadings, patterns, transparency, annotations and optional
-//! content are refused. There is no colour management: CMYK is converted the naive way.
+//! Supported so far: path fills and strokes, clip paths, DeviceGray, DeviceRGB and DeviceCMYK, and
+//! Form XObjects. Text, images, shadings, patterns, transparency, annotations and optional content
+//! are refused. There is no colour management: CMYK is converted the naive way.
 //!
 //! The entry point is [`Document::flatten_page`](crate::opendoc::Document::flatten_page).
 
 mod scan;
+mod stroke;
 
 use super::page::{
     Budget, Path, Point, cmyk_color, display_turn, gray_color, raster_size, rect_op, rgb_color,
@@ -25,6 +26,7 @@ use pdf::{Held, Mem};
 use scan::{Clip, scan, snap};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use stroke::{Bend, Pen, stroke};
 
 /// A page drawn by [`Document::flatten_page`](crate::opendoc::Document::flatten_page).
 #[derive(Debug, Clone, PartialEq)]
@@ -57,9 +59,14 @@ const CURVE_TOL: f64 = 0.2;
 /// The halvings of one curve. A piece that is still not flat after them is refused.
 const CURVE_DEPTH: u32 = 32;
 
-/// What one flattened point is charged for: the point, its subpath when it starts one, and the
-/// growth of both vectors.
-const POINT_BYTES: u64 = 96;
+/// What one flattened point is charged for: the point, its subpath when it starts one or its
+/// [`Bend`] when it is on a curve, and the growth of the vectors.
+const POINT_BYTES: u64 = 192;
+
+/// What a piece of a stroke is charged for besides its pixels: the set-up of its scan, and each
+/// point of its outline.
+const PIECE_WORK: i64 = 64;
+const PIECE_POINT_WORK: i64 = 8;
 
 /// The caps on the document, not on the page: what is left of them depends on the calls before.
 const DOCUMENT_CAPS: [&str; 4] = [
@@ -172,10 +179,12 @@ impl Ink {
 struct State {
     ctm: Matrix,
     fill: Ink,
-    /// Read only by the stroke colour operators: every painted stroke is refused.
     stroke: Ink,
+    pen: Pen,
     /// Overprint for fills.
     overprint: bool,
+    /// Overprint for strokes.
+    stroke_overprint: bool,
     clip: Clip,
 }
 
@@ -281,7 +290,9 @@ fn draw(d: &mut Doc, page: usize, dpi: f64, cancel: &AtomicBool) -> Flow<Flat> {
         ctm: finite(ctm)?,
         fill: black,
         stroke: black,
+        pen: Pen::initial(),
         overprint: false,
+        stroke_overprint: false,
         clip: Clip::new(w, h),
     };
     let mut r = Raster {
@@ -295,6 +306,7 @@ fn draw(d: &mut Doc, page: usize, dpi: f64, cancel: &AtomicBool) -> Flow<Flat> {
             cancel,
         },
         points: Budget::new(&lim),
+        bends: Vec::new(),
         image,
         forms: 0,
     };
@@ -342,7 +354,9 @@ struct Raster<'a> {
     meter: Meter<'a>,
     /// The flattened points held, against `Limits::max_path_points`.
     points: Budget,
-    /// The ledger charge of those points, at their highest so far.
+    /// The segments of the current path that stand for a piece of a curve, in order.
+    bends: Vec<Bend>,
+    /// The ledger charge of the points and the bends, at their highest so far.
     path_held: Held,
     image: Rgba,
     /// Form XObjects drawn so far.
@@ -395,16 +409,32 @@ impl Raster<'_> {
                 }
                 b"cm" => gs.ctm = finite(Matrix(numbers(&ops)?).mul(&gs.ctm))?,
                 b"gs" => self.ext_gstate(name(&ops)?, &mut gs, scope)?,
-                // The stroke parameters paint nothing, and every stroke is refused.
-                b"w" | b"J" | b"j" | b"M" => {
-                    let [_] = numbers(&ops)?;
+                b"w" => {
+                    let [v] = numbers(&ops)?;
+                    gs.pen.set_width(v)?;
+                }
+                b"J" => {
+                    let [v] = numbers(&ops)?;
+                    gs.pen.set_cap(v)?;
+                }
+                b"j" => {
+                    let [v] = numbers(&ops)?;
+                    gs.pen.set_join(v)?;
+                }
+                b"M" => {
+                    let [v] = numbers(&ops)?;
+                    gs.pen.set_miter_limit(v)?;
                 }
                 b"d" => match ops.as_slice() {
                     [open, dash @ .., close, phase]
                         if open.kind == Kind::ArrayOpen
                             && close.kind == Kind::ArrayClose
                             && is_number(phase)
-                            && dash.iter().all(is_number) => {}
+                            && dash.iter().all(is_number) =>
+                    {
+                        let dash = dash.iter().map(|t| t.num).collect();
+                        gs.pen.set_dash(dash, phase.num, &self.mem)?;
+                    }
                     _ => return refuse("operand"),
                 },
                 // Hints: there is no colour management, and curves are flattened to 0.2 pixels.
@@ -462,13 +492,7 @@ impl Raster<'_> {
                 }
                 b"h" => {
                     let [] = numbers(&ops)?;
-                    // A closed single point paints one pixel, a lone `m` none (ISO 32000-1
-                    // 8.5.3.3). The second point tells them apart.
-                    if path.subs.last().is_some_and(|s| s.pts.len() == 1) {
-                        let start = path.cur;
-                        path.line_to(&mut self.points, start)?;
-                    }
-                    path.close();
+                    self.close(&mut path)?;
                 }
 
                 // Clipping and painting.
@@ -476,10 +500,16 @@ impl Raster<'_> {
                     let [] = numbers(&ops)?;
                     pending_clip = Some(op == b"W*");
                 }
-                b"f" | b"F" | b"f*" | b"n" => {
+                b"f" | b"F" | b"f*" | b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*" | b"n" => {
                     let [] = numbers(&ops)?;
-                    if op != b"n" {
-                        self.fill(&path, op == b"f*", &gs)?;
+                    if matches!(op, b"s" | b"b" | b"b*") {
+                        self.close(&mut path)?;
+                    }
+                    if !matches!(op, b"S" | b"s" | b"n") {
+                        self.fill(&path, op.ends_with(b"*"), &gs)?;
+                    }
+                    if !matches!(op, b"f" | b"F" | b"f*" | b"n") {
+                        self.stroke(&path, &gs)?;
                     }
                     // The clip applies after the paint (ISO 32000-1 8.5.4).
                     if let Some(even_odd) = pending_clip.take() {
@@ -491,8 +521,8 @@ impl Raster<'_> {
                         gs.clip = gs.clip.intersect(&path.subs, even_odd, meter, mem)?;
                     }
                     path.reset(&mut self.points);
+                    self.bends.clear();
                 }
-                b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*" => return refuse("stroke"),
                 b"sh" => return refuse("shading"),
                 b"Do" => self.form(name(&ops)?, &gs, scope, depth)?,
 
@@ -532,7 +562,19 @@ impl Raster<'_> {
         Ok(())
     }
 
-    /// Charges the flattened points held now to the ledger.
+    /// Closes the last subpath of `path`.
+    fn close(&mut self, path: &mut Path) -> Flow<()> {
+        // A closed single point paints one pixel, or a dot with round caps, and a lone `m` nothing
+        // (ISO 32000-1 8.5.3.2 and 8.5.3.3). The second point tells them apart.
+        if path.subs.last().is_some_and(|s| s.pts.len() == 1) {
+            let start = path.cur;
+            path.line_to(&mut self.points, start)?;
+        }
+        path.close();
+        Ok(())
+    }
+
+    /// Charges the flattened points held now, and their bends, to the ledger.
     fn hold_path(&mut self) -> Flow<()> {
         let points = self.points.points.unsigned_abs();
         let need = points.saturating_mul(POINT_BYTES);
@@ -550,6 +592,10 @@ impl Raster<'_> {
         // The curve is inside the hull of its points, so controls near the chord keep it near.
         if off_segment(c1, p0, p3) <= CURVE_TOL && off_segment(c2, p0, p3) <= CURVE_TOL {
             path.line_to(&mut self.points, p3)?;
+            let sub = path.subs.len().saturating_sub(1);
+            let points = path.subs.last().map_or(0, |s| s.pts.len());
+            let end = (sub, points.saturating_sub(1));
+            self.bends.push(Bend { end, c1, c2 });
             return self.hold_path();
         }
         if depth == 0 {
@@ -588,6 +634,25 @@ impl Raster<'_> {
         let (meter, mem) = (&mut self.meter, &self.mem);
         scan(&path.subs, even_odd, clip, meter, mem, |y, x0, x1| {
             paint(image, clip, rgba, y, x0, x1);
+        })
+    }
+
+    /// Paints the outline of `path` in the stroke colour.
+    fn stroke(&mut self, path: &Path, gs: &State) -> Flow<()> {
+        // As for a fill.
+        if gs.stroke_overprint && gs.stroke.space == Space::Cmyk {
+            return refuse("overprint");
+        }
+        let (image, clip, rgba) = (&mut self.image, &gs.clip, gs.stroke.rgba);
+        let (meter, mem) = (&mut self.meter, &self.mem);
+        let (subs, bends) = (&path.subs, &self.bends);
+        let points = self.lim.path_points();
+        stroke(subs, bends, &gs.pen, &gs.ctm, points, mem, |piece| {
+            meter.charge(PIECE_WORK + PIECE_POINT_WORK * piece.pts.len() as i64)?;
+            let piece = std::slice::from_ref(piece);
+            scan(piece, false, clip, meter, mem, |y, x0, x1| {
+                paint(image, clip, rgba, y, x0, x1);
+            })
         })
     }
 
@@ -664,8 +729,14 @@ impl Raster<'_> {
         };
         for key in g.0.keys() {
             match key.as_slice() {
-                // The state of strokes and text, which are refused themselves.
-                b"Type" | b"LW" | b"LC" | b"LJ" | b"ML" | b"D" | b"SA" | b"Font" | b"TK" => {}
+                // The state of text, which is refused itself, and the choice between two ways to
+                // round the edges of a stroke.
+                b"Type" | b"SA" | b"Font" | b"TK" => {}
+                b"LW" => self.pen_entry(&g, key, &mut gs.pen, Pen::set_width)?,
+                b"LC" => self.pen_entry(&g, key, &mut gs.pen, Pen::set_cap)?,
+                b"LJ" => self.pen_entry(&g, key, &mut gs.pen, Pen::set_join)?,
+                b"ML" => self.pen_entry(&g, key, &mut gs.pen, Pen::set_miter_limit)?,
+                b"D" => self.dash_entry(&g, &mut gs.pen)?,
                 // Precision, and the making of separations and halftones, which has no part here.
                 b"RI" | b"FL" | b"SM" | b"BG" | b"BG2" | b"UCR" | b"UCR2" | b"HT" | b"HTO" => {}
                 // How to read a soft mask and an overprint, which are refused themselves.
@@ -687,10 +758,60 @@ impl Raster<'_> {
         }
         // Without `op`, `OP` also sets the overprint of fills (ISO 32000-1 table 58).
         let both = self.d.strict_bool(&g, b"OP")?;
+        if let Some(v) = both {
+            gs.stroke_overprint = v;
+        }
         if let Some(v) = self.d.strict_bool(&g, b"op")?.or(both) {
             gs.overprint = v;
         }
         Ok(())
+    }
+
+    /// Applies the number `dict[key]`, if there is one, to `pen`.
+    fn pen_entry(
+        &mut self,
+        dict: &Dict,
+        key: &[u8],
+        pen: &mut Pen,
+        set: fn(&mut Pen, f64) -> Flow<()>,
+    ) -> Flow<()> {
+        match self.d.strict_number(dict, key)? {
+            Some(v) => set(pen, v),
+            None => Ok(()),
+        }
+    }
+
+    /// Applies `/D [array phase]` of `dict`, if there is one, to `pen`.
+    fn dash_entry(&mut self, dict: &Dict, pen: &mut Pen) -> Flow<()> {
+        let raw = match dict.find(b"D") {
+            None | Some(Object::Null) => return Ok(()),
+            Some(o) => o,
+        };
+        let (Object::Array(entry), _held) = self.resolve(raw)? else {
+            return refuse("object");
+        };
+        let [dash, phase] = entry.as_slice() else {
+            return refuse("object");
+        };
+        let (Object::Array(dash), _dash_held) = self.resolve(dash)? else {
+            return refuse("object");
+        };
+        let mut lens = Vec::new();
+        lens.try_reserve_exact(dash.len())?;
+        for o in &dash {
+            lens.push(self.number(o)?);
+        }
+        let phase = self.number(phase)?;
+        pen.set_dash(lens, phase, &self.mem)
+    }
+
+    /// The number `o` is or refers to.
+    fn number(&mut self, o: &Object) -> Flow<f64> {
+        match self.d.strict_resolve(o)? {
+            Object::Integer(i) => Ok(i as f64),
+            Object::Float(f) if f.is_finite() => Ok(f),
+            _ => refuse("object"),
+        }
     }
 
     /// Refuses `dict[key]` for `what` unless it is absent or one of `names`.
@@ -764,7 +885,10 @@ impl Raster<'_> {
         let scopes = self.d.scopes.len();
         let inner = self.d.add_scope(resources, scope);
         self.default_spaces(inner)?;
+        // The page may be in the middle of a path.
+        let bends = std::mem::take(&mut self.bends);
         self.run(&content, gs, inner, depth + 1)?;
+        self.bends = bends;
         self.d.scopes.truncate(scopes);
         Ok(())
     }
@@ -784,11 +908,7 @@ impl Raster<'_> {
         }
         let mut out = [0.0; N];
         for (v, o) in out.iter_mut().zip(&a) {
-            *v = match self.d.strict_resolve(o)? {
-                Object::Integer(i) => i as f64,
-                Object::Float(f) if f.is_finite() => f,
-                _ => return refuse("object"),
-            };
+            *v = self.number(o)?;
         }
         Ok(Some(out))
     }

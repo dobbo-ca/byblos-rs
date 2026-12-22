@@ -1,4 +1,4 @@
-//! Scan conversion without anti-aliasing: fills and clips.
+//! Scan conversion without anti-aliasing: fills, strokes and clips.
 //!
 //! A pixel is marked when its square overlaps the shape, however little (ISO 32000-1 10.6.5), so a
 //! rule thinner than a pixel is never lost between pixel centres. The marked pixels are those a

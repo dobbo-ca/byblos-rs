@@ -352,7 +352,7 @@ pub(super) struct Point {
 #[derive(Debug, Clone, Default)]
 pub(super) struct Subpath {
     pub(super) pts: Vec<Point>,
-    closed: bool,
+    pub(super) closed: bool,
 }
 
 /// `clipRect`: the device-space clip rectangle.

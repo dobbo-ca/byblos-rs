@@ -85,8 +85,8 @@ pub struct Limits {
     /// Default 1 << 28.
     pub max_fill_work: i64,
     /// Caps the work of one `Document::flatten_page` (`raster-work`): one unit per token and
-    /// source byte, active edge per row and painted pixel. It has no Go counterpart. Default
-    /// 1 << 31.
+    /// source byte, active edge per row and painted pixel, and 64 or more per piece of a stroke. It
+    /// has no Go counterpart. Default 1 << 31.
     pub max_raster_work: i64,
     /// Caps `q` nesting in the content walk and the render (`q-depth`). Default (0): 1024.
     pub max_gstate_depth: i64,
