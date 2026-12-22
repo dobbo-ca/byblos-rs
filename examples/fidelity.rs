@@ -524,12 +524,19 @@ fn cid_cff() -> Vec<u8> {
 /// The program of [`cid_cff`] in an OpenType program.
 fn opentype() -> Vec<u8> {
     let [head, hhea] = headers();
+    // A font engine may refuse a program without these two: the segment that ends a Unicode
+    // `cmap`, and a `post` without names.
+    let cmap = words(&[0, 1, 3, 1, 0, 12, 4, 24, 0, 2, 2, 0, 0, -1, 0, -1, 1, 0]);
+    let mut post = words(&[3, 0]);
+    post.extend([0; 28]);
     let tables = [
         ("CFF ", cid_cff()),
+        ("cmap", cmap),
         ("head", head),
         ("hhea", hhea),
         ("hmtx", words(&[800, 0].repeat(4))),
         ("maxp", words(&[0, 0x5000, 4])),
+        ("post", post),
     ];
     sfnt(*b"OTTO", &tables)
 }
