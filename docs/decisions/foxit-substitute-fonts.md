@@ -46,3 +46,8 @@ one line for each of the fourteen fonts and compares it with
 `src/render/testdata/foxit-golden.png`, byte for byte. The image was reviewed by eye when it was
 added. A change to it needs a new review. The parity run prints the name of each input it does
 not compare.
+
+Review of the first image: the twelve Latin faces show the right family, weight and slant, and
+Symbol and ZapfDingbats draw. One known blemish: where a glyph uses the narrower AFM advance
+(the `Euro` of several faces), its outline can touch the next glyph. Text positions stay right,
+so the outlines are not scaled.
