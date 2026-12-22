@@ -204,6 +204,33 @@ const FIXTURES: &[(&str, &str)] = &[
     ("truetype-symbol", "BT /SYM 48 Tf 12 48 Td (ABC) Tj ET"),
     // The left side bearings are not those of the outlines, which move to meet them.
     ("text-side-bearing", "BT /BEAR 48 Tf 12 48 Td (ABC) Tj ET"),
+    // The other modes of text.
+    (
+        "text-stroke",
+        "BT /SANS 84 Tf 4 w 1 j 1 Tr 12 42 Td (AB) Tj ET",
+    ),
+    (
+        "text-fill-stroke",
+        "BT /SANS 84 Tf 4 w 1 j 2 Tr 0.9 0.3 0.2 rg 0 0.4 0.8 RG 12 42 Td (AB) Tj ET",
+    ),
+    (
+        "text-clip",
+        "BT /SANS 84 Tf 7 Tr 12 42 Td (AB) Tj ET 0.9 0.3 0.2 rg 0 0 144 72 re f \
+         0 0.4 0.8 rg 0 72 144 72 re f",
+    ),
+    // The Type 3 font is that of `drawn_font`.
+    (
+        "type3-shape",
+        "0 0.4 0.8 rg BT /DRAWN 60 Tf 12 78 Td (AC) Tj 0 -60 Td (CA) Tj ET",
+    ),
+    (
+        "type3-colour",
+        "0 0.4 0.8 rg BT /DRAWN 60 Tf 12 78 Td (AB) Tj 0 -60 Td (BA) Tj ET",
+    ),
+    (
+        "type3-turned",
+        "BT /DRAWN 60 Tf 0.866 0.5 -0.5 0.866 48 24 Tm (AB) Tj ET",
+    ),
     // The composite fonts are those of `composite_fonts`.
     (
         "cid-truetype",
@@ -300,6 +327,15 @@ const FIXTURES: &[(&str, &str)] = &[
     ("shading-lattice", "/LATTICE sh"),
     ("shading-coons", "/COONS sh"),
     ("shading-tensor", "/TENSOR sh"),
+    // The layers are those of `layers`. The dark bars are in one that is off.
+    (
+        "layer-groups",
+        "0.5 g /OC /SEEN BDC 10 10 50 120 re f EMC 0 g /OC /UNSEEN BDC 80 10 50 120 re f EMC",
+    ),
+    (
+        "layer-members",
+        "0.5 g /OC /EITHER BDC 10 10 50 120 re f EMC 0 g /OC /BOTH BDC 80 10 50 120 re f EMC",
+    ),
     ("annot-fitted", "0.5 g 10 10 30 30 re f"),
     ("annot-turned", "0.5 g 10 10 60 30 re f"),
     ("annot-states", "0.5 g 64 64 16 16 re f"),
@@ -921,6 +957,45 @@ fn patterns(first: usize, mix: usize) -> (String, String, Vec<String>) {
     (shading_names, pattern_names, objects)
 }
 
+/// The Type 3 font every fixture can use, `/DRAWN`: its entry of the font resources, and its
+/// objects from number `first`. `A` and `C`, a stencil, have the colour of the text and `B` has its
+/// own.
+fn drawn_font(first: usize) -> (String, Vec<String>) {
+    let [a, b, c] = [first + 1, first + 2, first + 3];
+    let font = format!(
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 60 70] /FontMatrix [0.01 0 0 0.01 0 0] \
+         /Encoding << /Type /Encoding /Differences [65 /a /b /c] >> /FirstChar 65 /LastChar 67 \
+         /Widths [70 70 70] /CharProcs << /a {a} 0 R /b {b} 0 R /c {c} 0 R >> /Resources << >> >>"
+    );
+    let ring = "70 0 0 0 60 70 d1 0 0 60 70 re 15 15 30 40 re f*";
+    let bars = "70 0 d0 0.9 0.3 0.2 rg 0 0 60 35 re f 0.2 0.6 0.9 rg 0 35 60 35 re f";
+    let checks = "70 0 0 0 60 60 d1 60 0 0 60 0 0 cm \
+                  BI /W 2 /H 2 /IM true /BPC 1 /F /AHx ID 4080> EI";
+    let mut objects = vec![font];
+    objects.extend([ring, bars, checks].map(|glyph| stream("", glyph)));
+    (format!(" /DRAWN {first} 0 R"), objects)
+}
+
+/// The layers every fixture can use: the entry of the catalog, those of the `/Properties`
+/// resources, and their objects from number `first`.
+fn layers(first: usize) -> (String, String, [String; 4]) {
+    let [seen, unseen, either, both] = [first, first + 1, first + 2, first + 3];
+    let groups = format!("{seen} 0 R {unseen} 0 R");
+    let group = |name: &str| format!("<< /Type /OCG /Name ({name}) >>");
+    let members = |policy: &str| format!("<< /Type /OCMD /OCGs [{groups}] /P /{policy} >>");
+    let catalog = format!("/OCProperties << /OCGs [{groups}] /D << /OFF [{unseen} 0 R] >> >>");
+    let names = format!(
+        "/SEEN {seen} 0 R /UNSEEN {unseen} 0 R /EITHER {either} 0 R /BOTH {both} 0 R"
+    );
+    let objects = [
+        group("seen"),
+        group("unseen"),
+        members("AnyOn"),
+        members("AllOn"),
+    ];
+    (catalog, names, objects)
+}
+
 /// The graphics states every fixture can use: a half, each blend mode by its name and the soft
 /// masks, whose group is object `group`.
 fn graphics_states(group: usize) -> String {
@@ -1080,8 +1155,8 @@ fn images() -> Vec<(&'static str, String)> {
 }
 
 /// A one page document with `content`, the annotations `annots`, the form `/F0`, the images of
-/// `images`, the fonts of `fonts` and `composite_fonts`, the spaces of `color_spaces` and the
-/// shadings and patterns of `patterns`.
+/// `images`, the fonts of `fonts`, `composite_fonts` and `drawn_font`, the spaces of
+/// `color_spaces`, the shadings and patterns of `patterns` and the layers of `layers`.
 fn pdf(content: &str, annots: &str) -> Vec<u8> {
     let form = "/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Matrix [1 0 0 1 10 10]";
     let images = images();
@@ -1115,20 +1190,24 @@ fn pdf(content: &str, annots: &str) -> Vec<u8> {
     let (names, composite) = composite_fonts(6 + images.len() + font_objects.len());
     font_names += &names;
     font_objects.extend(composite);
+    let (names, drawn) = drawn_font(6 + images.len() + font_objects.len());
+    font_names += &names;
+    font_objects.extend(drawn);
     let first = 6 + images.len() + font_objects.len();
     let (spaces, functions) = color_spaces(first);
     let (shadings, tilings, pattern_objects) = patterns(first + functions.len(), first + 1);
+    let (catalog, properties, groups) = layers(first + functions.len() + pattern_objects.len());
     let steps = images.iter().position(|(name, _)| *name == "STEPS");
     let states = graphics_states(6 + steps.expect("the group of the masks"));
     let mut objects = vec![
-        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>"),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
         format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {SIDE} {SIDE}] /Annots [{annots}] \
              /Resources << /XObject << {resources} >> /Font << {font_names} >> \
              /ExtGState << {states} >> /ColorSpace << {spaces} >> \
-             /Shading << {shadings} >> /Pattern << {tilings} >> >> \
-             /Contents 4 0 R >>"
+             /Shading << {shadings} >> /Pattern << {tilings} >> \
+             /Properties << {properties} >> >> /Contents 4 0 R >>"
         ),
         stream("", content),
         stream(form, FORM),
@@ -1137,6 +1216,7 @@ fn pdf(content: &str, annots: &str) -> Vec<u8> {
     objects.extend(font_objects);
     objects.extend(functions);
     objects.extend(pattern_objects);
+    objects.extend(groups);
     let mut out = "%PDF-1.7\n".to_string();
     let mut xref = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
     for (i, object) in objects.iter().enumerate() {

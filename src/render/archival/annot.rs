@@ -49,6 +49,10 @@ impl Raster<'_> {
         if size == Some((0.0, 0.0)) && (widget || a.appearance.is_some()) {
             return Ok(());
         }
+        // Not visible: its layer is off.
+        if !self.in_view(&a.dict)? {
+            return Ok(());
+        }
         if widget && anew {
             return refuse("need-appearances");
         }
@@ -66,10 +70,9 @@ impl Raster<'_> {
             return refuse("annotation-fixed-print");
         }
         self.meter.search(&form.dict)?;
-        for dict in [&a.dict, &form.dict] {
-            if dict.find(b"OC").is_some_and(|o| !o.is_null()) {
-                return refuse("optional-content");
-            }
+        // Nor is this.
+        if !self.in_view(&form.dict)? {
+            return Ok(());
         }
         let normal: &[&[u8]] = &[b"Normal", b"Compatible"];
         self.only_names(&a.dict, b"BM", normal, "blend-mode")?;

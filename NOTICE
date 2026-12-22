@@ -236,6 +236,8 @@ file that has not landed yet is listed so that the notice is in place when it do
 
        src/render/archival/function.rs    src/function (the PDF function types 0, 2, 3 and 4)
        src/render/archival/group.rs       src/x_object/soft_mask.rs (reading a soft mask)
+       src/render/archival/layers.rs      src/ocg.rs (the default configuration and the policies of
+                                          membership dictionaries)
        src/render/archival/shading.rs     src/shading.rs (reading meshes, the points of patches),
                                           src/encode.rs (the circle of a radial shading)
 

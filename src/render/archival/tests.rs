@@ -10,8 +10,10 @@ mod annots;
 mod colors;
 mod groups;
 mod images;
+mod layers;
 mod patterns;
 mod shadings;
+mod type3;
 
 const BLACK: [u8; 3] = [0, 0, 0];
 const WHITE: [u8; 3] = [255, 255, 255];
@@ -487,7 +489,7 @@ fn unsupported_and_missing_resources_are_refused() {
         ("", "/X Do", "resource"),
         ("/XObject << /X 9 0 R >>", "/X Do", "resource"),
         ("/XObject << /X << >> >>", "/X Do", "xobject"),
-        ("", "/OC /P BDC EMC", "optional-content"),
+        ("", "/OC /P BDC EMC", "resource"),
     ];
     let extra = [stream_obj("", b"")];
     for (resources, content, what) in cases {

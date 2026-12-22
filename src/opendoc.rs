@@ -97,9 +97,38 @@ impl Document {
     /// [`render_page`](crate::render_page::render_page) is the thumbnail renderer, which skips
     /// what it cannot draw.
     ///
+    /// It draws:
+    /// - fills, strokes and clip paths, constant alpha, blend modes, transparency groups and soft
+    ///   masks;
+    /// - every colour space, tiling patterns and shadings. CMYK is converted the naive way, and an
+    ///   ICC profile is taken for the device space with as many components;
+    /// - images in every filter but JPX, with their masks;
+    /// - text in every rendering mode and in Type 1, TrueType, Type 3 and composite fonts. A simple
+    ///   font that is not embedded gets a bundled face when one stands for it;
+    /// - the appearance streams of annotations and form fields;
+    /// - optional content as the default configuration (`/OCProperties /D`) shows it on a screen.
+    ///
+    /// It refuses, with the reason in `what`:
+    /// - JPX images, JBIG2 with MMR, Huffman, refinement or halftone coding, CCITT Group 3 in two
+    ///   dimensions, and soft masks with a `/Matte`;
+    /// - predefined CMaps other than the identities, composite fonts that are not embedded, and a
+    ///   code without a glyph;
+    /// - paints that are not opaque in a knockout group, with `/AIS`, or as a glyph of a Type 3
+    ///   font, and text that is not opaque and changes its paint inside a text object;
+    /// - Type 3 text that is invisible or clips (modes 3 to 7), and a stroke in a glyph without
+    ///   colours of its own when the stroke colour is not that of the text;
+    /// - overprint of CMYK, Separation and DeviceN colours, and transfer functions;
+    /// - annotations that a viewer would draw without an appearance stream, or that are only
+    ///   printed, and form fields under `/NeedAppearances`;
+    /// - optional content whose state the default configuration does not settle: a `/BaseState` of
+    ///   `/Unchanged`, an `/AS` usage that gives a group another state, or a group with an
+    ///   `/Intent` other than `/View`;
+    /// - damaged input: unknown operators, wrong operands, missing resources, streams that are cut
+    ///   off.
+    ///
     /// # Errors
-    /// [`Error::Unrenderable`] when the page has anything that is damaged or not supported
-    /// (`render::archival` has the list), or goes over a cap on the page (`max_raster_side`,
+    /// [`Error::Unrenderable`] when the page has anything that is damaged or not supported, as in
+    /// the list above, or goes over a cap on the page (`max_raster_side`,
     /// `max_raster_pixels`, `max_raster_work`, `max_path_points`, `max_form_depth`, ...): keep the
     /// page as it is. [`Error::Alloc`], [`Error::OutOfMemory`], [`Error::Cancelled`] and a cap on
     /// the document say nothing about the page. [`Error::Malformed`] for a page out of range and

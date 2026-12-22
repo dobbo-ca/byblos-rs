@@ -303,6 +303,12 @@ impl Ink {
         }
     }
 
+    /// Whether a paint in `other` looks the same.
+    pub(super) fn same(&self, other: &Ink) -> bool {
+        let pattern = |ink: &Ink| ink.pattern.as_ref().map(Rc::as_ptr);
+        self.rgba == other.rgba && pattern(self) == pattern(other)
+    }
+
     /// Whether overprint keeps something below a paint in it, as [`Space::overprints`].
     pub(super) fn overprints(&self) -> bool {
         match &self.pattern {

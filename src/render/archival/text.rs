@@ -1,12 +1,15 @@
-//! Text in simple fonts, Type 1, MMType1 and TrueType (ISO 32000-1 9.6), and in the composite ones
-//! of [`cid`].
+//! Text in simple fonts, Type 1, MMType1, TrueType and Type 3 (ISO 32000-1 9.6), and in the
+//! composite ones of [`cid`].
 //!
 //! Every code that is shown must have a glyph. For a simple font it is found by the rules of 9.6.6
 //! from the encoding of the font and of its program; nothing is guessed, and no glyph stands in
 //! for a missing one. Only a space may be missing. A simple font without a program is drawn with a
 //! bundled face, when its name or flags pick one, and at its own widths.
 //!
-//! A glyph is a path, flattened and filled as any other.
+//! A glyph is a path, flattened and then filled, stroked and kept for the clip as the text
+//! rendering mode says. That of a Type 3 font is a content stream, which is run each time. The mode
+//! has no part in it (9.3.6), but the editions and the viewers do not agree on whether it can hide
+//! such a glyph or clip to it, so those modes are refused.
 
 mod cid;
 
@@ -16,7 +19,7 @@ use crate::render::cff::{
     cff_to_sfnt_named,
 };
 use crate::render::encodings::WIN_ANSI;
-use crate::render::page::path_points;
+use crate::render::page::{Subpath, path_points};
 use crate::render::sfnt::fixed::Int26_6;
 use crate::render::sfnt::{self, Buffer, GlyphIndex, Segment, SegmentOp, TrueType};
 use crate::render::substitute::{
@@ -45,6 +48,9 @@ const MAX_UPEM: i32 = 16384;
 /// the vector.
 const SEGMENT_BYTES: u64 = 96;
 
+/// What each glyph of a Type 3 font is charged for besides its content: the start of the stream.
+const TYPE3_WORK: i64 = 1 << 10;
+
 /// The glyph name of each code, empty where there is none.
 type Names = [&'static str; 256];
 
@@ -57,9 +63,14 @@ pub(super) struct TextState {
     word_space: f64,
     /// `Tz` as a factor.
     scale: f64,
-    leading: f64,
+    /// `None` in a glyph of a Type 3 font that is shown with one that is not 0, until the glyph sets
+    /// its own: viewers do not agree on whether it takes it over.
+    leading: Option<f64>,
     rise: f64,
     mode: i64,
+    /// In a glyph of a Type 3 font that is shown with parameters that its own text can take over:
+    /// viewers do not agree on whether it does.
+    unsettled: bool,
 }
 
 impl TextState {
@@ -70,10 +81,24 @@ impl TextState {
             char_space: 0.0,
             word_space: 0.0,
             scale: 1.0,
-            leading: 0.0,
+            leading: Some(0.0),
             rise: 0.0,
             mode: 0,
+            unsettled: false,
         }
+    }
+
+    /// The move to the next line.
+    fn next_line(&self) -> Flow<f64> {
+        match self.leading {
+            Some(leading) => Ok(-leading),
+            None => refuse("text-state"),
+        }
+    }
+
+    /// Whether the glyphs are added to the clip path.
+    fn clips(&self) -> bool {
+        self.mode >= 4
     }
 
     /// The move by `d` along the line. In the vertical writing mode it is down, and `Tz` has no
@@ -97,6 +122,10 @@ pub(super) struct TextObject {
     /// through.
     brush: Option<Brush>,
     mask: Option<Rc<SoftMask>>,
+    /// The glyphs that it clips to at its end. Their points are held.
+    outline: Vec<Subpath>,
+    /// The resources of the stream that it is in.
+    scope: i64,
 }
 
 impl TextObject {
@@ -136,8 +165,19 @@ pub(super) struct Font {
     /// What a composite font has besides, or why it cannot be read, which counts only when
     /// something visible needs it.
     composite: Option<std::result::Result<Composite, &'static str>>,
+    type3: Option<Type3>,
     program: OnceCell<std::result::Result<Program, &'static str>>,
     _held: [Held; 2],
+}
+
+/// What a Type 3 font has instead of a program (ISO 32000-1 9.6.5).
+struct Type3 {
+    /// From glyph space to text space.
+    matrix: Matrix,
+    /// The reference to the content stream of each code.
+    glyphs: Vec<Option<Object>>,
+    /// The codes that mean a space, with or without a glyph.
+    blank: [bool; 256],
 }
 
 /// What draws the glyphs of a font.
@@ -258,7 +298,7 @@ fn next_byte(s: &[u8]) -> Option<(u16, bool, &[u8])> {
 }
 
 /// Takes a refusal out of `r`, to be raised when something visible needs what was refused.
-fn defer<T>(r: Flow<T>) -> Flow<std::result::Result<T, &'static str>> {
+pub(super) fn defer<T>(r: Flow<T>) -> Flow<std::result::Result<T, &'static str>> {
     match r {
         Ok(v) => Ok(Ok(v)),
         Err(Stop::Refuse(what)) => Ok(Err(what)),
@@ -288,7 +328,10 @@ impl Raster<'_> {
         match op {
             b"Tc" => [state.char_space] = numbers(ops)?,
             b"Tw" => [state.word_space] = numbers(ops)?,
-            b"TL" => [state.leading] = numbers(ops)?,
+            b"TL" => {
+                let [leading] = numbers(ops)?;
+                state.leading = Some(leading);
+            }
             b"Ts" => [state.rise] = numbers(ops)?,
             b"Tz" => {
                 let [percent] = numbers(ops)?;
@@ -317,6 +360,8 @@ impl Raster<'_> {
                     lost: false,
                     brush: None,
                     mask: None,
+                    outline: Vec::new(),
+                    scope,
                 };
                 if text.replace(object).is_some() {
                     return refuse("text-object");
@@ -324,15 +369,28 @@ impl Raster<'_> {
             }
             b"ET" => {
                 let [] = numbers(ops)?;
-                if text.take().is_none() {
+                let Some(object) = text.take() else {
                     return refuse("text-object");
-                }
+                };
+                self.clip_to(&object.outline, gs)?;
             }
             _ => match text {
                 Some(object) => return self.text_in(op, ops, object, gs),
                 None => return refuse("text-object"),
             },
         }
+        Ok(())
+    }
+
+    /// Clips to the glyphs `outline` (ISO 32000-1 9.3.6). Without any, or with spaces only, the
+    /// clip stays as it is.
+    fn clip_to(&mut self, outline: &[Subpath], gs: &mut State) -> Flow<()> {
+        if outline.is_empty() {
+            return Ok(());
+        }
+        let (meter, mem) = (&mut self.meter, &self.mem);
+        gs.clip = gs.clip.intersect(outline, false, meter, mem)?;
+        self.points.points -= path_points(outline);
         Ok(())
     }
 
@@ -351,18 +409,18 @@ impl Raster<'_> {
             }
             b"TD" => {
                 let [x, y] = numbers(ops)?;
-                gs.text.leading = -y;
+                gs.text.leading = Some(-y);
                 text.next_line(x, y)
             }
             b"Tm" => text.set(Matrix(numbers(ops)?)),
             b"T*" => {
                 let [] = numbers(ops)?;
-                text.next_line(0.0, -gs.text.leading)
+                text.next_line(0.0, gs.text.next_line()?)
             }
             b"Tj" => self.show(string(ops)?, text, gs),
             b"'" => {
                 let s = string(ops)?;
-                text.next_line(0.0, -gs.text.leading)?;
+                text.next_line(0.0, gs.text.next_line()?)?;
                 self.show(s, text, gs)
             }
             b"\"" => {
@@ -372,7 +430,7 @@ impl Raster<'_> {
                 [gs.text.word_space] = numbers(std::slice::from_ref(word_space))?;
                 [gs.text.char_space] = numbers(std::slice::from_ref(char_space))?;
                 let s = string(std::slice::from_ref(s))?;
-                text.next_line(0.0, -gs.text.leading)?;
+                text.next_line(0.0, gs.text.next_line()?)?;
                 self.show(s, text, gs)
             }
             b"TJ" => {
@@ -401,16 +459,45 @@ impl Raster<'_> {
         let Some(font) = &state.font else {
             return refuse("font");
         };
-        let visible = match state.mode {
-            0 => true,
-            // Not visible: the text only moves the position (ISO 32000-1 table 106).
-            3 => false,
-            _ => return refuse("text-mode"),
-        };
+        // What the mode does with a glyph (ISO 32000-1 table 106). In a layer that is off nothing
+        // is painted, but all that changes the graphics state, as the clip, still does (8.11.3.2).
+        let paints = !self.hidden;
+        let fills = paints && matches!(state.mode, 0 | 2 | 4 | 6);
+        let strokes = paints && matches!(state.mode, 1 | 2 | 5 | 6);
+        // Without any of them the text only moves the position.
+        let mut visible = fills || strokes || state.clips();
+        if font.type3.is_some() {
+            if state.clips() || (paints && state.mode == 3) {
+                return refuse("text-mode");
+            }
+            visible = paints;
+        }
+        if visible && state.unsettled {
+            return refuse("text-state");
+        }
         let work = match font.composite {
             Some(Ok(ref font)) => font.code_work(),
             _ => 1,
         };
+        // The resources of a Type 3 font, over those of the page.
+        let own = match font.type3 {
+            Some(_) if visible => {
+                self.meter.search(&font.dict)?;
+                self.entry(&font.dict, b"Resources")?
+            }
+            _ => None,
+        };
+        let (own, _own_held) = match own {
+            None => (None, None),
+            Some((Object::Dict(d), held)) => (Some(d), Some(held)),
+            Some(_) => return refuse("font"),
+        };
+        let scopes = self.d.scopes.len();
+        let mut scope = text.scope;
+        if own.is_some() {
+            scope = self.d.add_scope(own, scope);
+        }
+
         let mut rest = s;
         while !rest.is_empty() {
             self.meter.charge(work)?;
@@ -432,8 +519,25 @@ impl Raster<'_> {
                 if text.lost {
                     return refuse("text-position");
                 }
-                let brush = self.text_brush(text, gs)?;
-                self.glyph(font, code, &text.matrix, gs, &brush)?;
+                if let Some(type3) = &font.type3 {
+                    self.type3_glyph(type3, code, text, gs, scope)?;
+                } else {
+                    let mut brushes = [None, None];
+                    if fills {
+                        brushes[0] = Some(self.text_brush(text, gs, false)?);
+                    }
+                    if strokes {
+                        brushes[1] = Some(self.text_brush(text, gs, true)?);
+                    }
+                    // The stroke replaces the fill below it, as that of a path does. In one colour
+                    // that is not opaque the two are one paint.
+                    if let [Some(fill), Some(line)] = &brushes
+                        && fill.stamp != line.stamp
+                    {
+                        return refuse("text-knockout");
+                    }
+                    self.glyph(font, code, text, gs, &brushes)?;
+                }
             }
             let Some(width) = self.advance(font, code)? else {
                 if visible {
@@ -446,6 +550,7 @@ impl Raster<'_> {
             let width = width * state.size + state.char_space + word_space;
             text.advance(state.step(width))?;
         }
+        self.d.scopes.truncate(scopes);
         Ok(())
     }
 
@@ -467,17 +572,22 @@ impl Raster<'_> {
         Ok(advance.and_then(|a| a.get(usize::from(code)).copied()))
     }
 
-    /// The brush for the next glyph of `text`. The glyphs of a text object do not mix with each
-    /// other where they overlap (ISO 32000-1 9.3.8), so those of one colour are one paint.
-    fn text_brush(&mut self, text: &mut TextObject, gs: &State) -> Flow<Brush> {
-        let ink = &gs.fill;
+    /// The brush for the next glyph of `text`, or for its outline when `line` is set. The glyphs of
+    /// a text object do not mix with each other where they overlap (ISO 32000-1 9.3.8), so those of
+    /// one colour are one paint.
+    fn text_brush(&mut self, text: &mut TextObject, gs: &State, line: bool) -> Flow<Brush> {
+        let (ink, alpha) = if line {
+            (&gs.stroke, gs.stroke_alpha)
+        } else {
+            (&gs.fill, gs.fill_alpha)
+        };
         if !gs.text_knockout {
-            return self.brush(ink, gs.fill_alpha, gs);
+            return self.brush(ink, alpha, gs);
         }
         let pattern = ink.pattern()?.map(Rc::as_ptr);
         if let Some(last) = &text.brush {
             let same_mask = text.mask.as_ref().map(Rc::as_ptr) == gs.mask.as_ref().map(Rc::as_ptr);
-            let same_ink = last.rgba == ink.under(gs.fill_alpha)
+            let same_ink = last.rgba == ink.under(alpha)
                 && last.source.as_ref().map(Source::pattern) == pattern;
             if same_ink && last.blend == gs.blend && same_mask {
                 return Ok(last.clone());
@@ -487,7 +597,7 @@ impl Raster<'_> {
                 return refuse("text-knockout");
             }
         }
-        let brush = self.brush(ink, gs.fill_alpha, gs)?;
+        let brush = self.brush(ink, alpha, gs)?;
         // Nor is it known where those before are, which it would knock out.
         if text.brush.is_some() && brush.stamp != 0 {
             return refuse("text-knockout");
@@ -497,14 +607,71 @@ impl Raster<'_> {
         Ok(brush)
     }
 
-    /// Paints the glyph of `code` at the text matrix `matrix`.
+    /// Runs the content stream of the glyph of `code` in a Type 3 font at the position of `text`.
+    /// What it lacks is looked for in `scope`.
+    fn type3_glyph(
+        &mut self,
+        font: &Type3,
+        code: u16,
+        text: &mut TextObject,
+        gs: &State,
+        scope: i64,
+    ) -> Flow<()> {
+        let code = usize::from(code);
+        let Some(raw) = font.glyphs.get(code).and_then(Option::as_ref) else {
+            if font.blank.get(code) == Some(&true) {
+                // Not visible: a space.
+                return Ok(());
+            }
+            return refuse("glyph");
+        };
+        // The glyph is one object to what is below it, and it can paint more than once. When it is
+        // opaque that makes no difference.
+        let brush = self.text_brush(text, gs, false)?;
+        if brush.stamp != 0 || !gs.plain(gs.stroke_alpha) {
+            return refuse("glyph-alpha");
+        }
+
+        let state = &gs.text;
+        let (x, y) = (state.size * state.scale, state.size);
+        let place = Matrix([x, 0.0, 0.0, y, 0.0, state.rise]);
+        let place = font.matrix.mul(&place).mul(&text.matrix);
+        let ctm = finite(place.mul(&gs.ctm))?;
+        let [a, b, c, d, ..] = ctm.0;
+        if a * d - b * c == 0.0 {
+            return refuse("text-matrix");
+        }
+        self.meter.charge(TYPE3_WORK)?;
+        // Not counted as a form: a page of text has thousands.
+        self.deepen(self.depth)?;
+        let (Object::Stream(content), _held) = self.resolve(raw)? else {
+            return refuse("glyph");
+        };
+        let id = self.d.identify(raw);
+        let spaced = [state.char_space, state.word_space, state.rise] != [0.0; 3];
+        let inner = State {
+            ctm,
+            glyph: true,
+            // Text in it names its own font, or is refused.
+            text: TextState {
+                unsettled: spaced || state.scale != 1.0 || state.mode != 0,
+                leading: (state.leading == Some(0.0)).then_some(0.0),
+                ..TextState::initial()
+            },
+            ..gs.clone()
+        };
+        self.run_form(&content, id, inner, scope, self.depth)
+    }
+
+    /// Draws the glyph of `code` at the position of `text`: filled with the first of `brushes` and
+    /// stroked with the second, and kept when the text clips.
     fn glyph(
         &mut self,
         font: &Font,
         code: u16,
-        matrix: &Matrix,
+        text: &mut TextObject,
         gs: &State,
-        brush: &Brush,
+        brushes: &[Option<Brush>; 2],
     ) -> Flow<()> {
         let program = self.program(font)?;
         let id = program.id(code);
@@ -528,7 +695,7 @@ impl Raster<'_> {
         let place = |up: f64, origin: f64| {
             let (dx, dy) = (-origin * x - across, state.rise - along);
             let glyph = Matrix([x, 0.0, 0.0, up * y, dx, dy]);
-            glyph.mul(matrix).mul(&gs.ctm)
+            glyph.mul(&text.matrix).mul(&gs.ctm)
         };
         let [a, b, c, d, ..] = place(1.0, 0.0).0;
         if a * d - b * c == 0.0 {
@@ -581,13 +748,30 @@ impl Raster<'_> {
             }
         };
         // A contour of one point is not visible: fonts keep anchors that way. As a path of the page
-        // it would be a dot.
+        // it would be a dot. It stays, without points, as the bends go by the place of a contour.
+        // All others are closed, whether the program says so or not.
         let points = path_points(&path.subs);
-        path.subs
-            .retain(|s| s.pts.iter().any(|p| Some(p) != s.pts.first()));
+        for s in &mut path.subs {
+            if s.pts.iter().all(|p| Some(p) == s.pts.first()) {
+                s.pts.clear();
+            }
+            s.closed = true;
+        }
         self.points.points -= points - path_points(&path.subs);
 
-        self.fill(&path, false, gs, brush)?;
+        let [fill, line] = brushes;
+        if let Some(brush) = fill {
+            self.fill(&path, false, gs, brush)?;
+        }
+        if let Some(brush) = line {
+            self.stroke(&path, gs, brush)?;
+        }
+        if state.clips() {
+            // Moved with its points, which stay held.
+            let subs = std::mem::take(&mut path.subs);
+            let drawn = subs.into_iter().filter(|s| !s.pts.is_empty());
+            text.outline.extend(drawn);
+        }
         path.reset(&mut self.points);
         self.bends = bends;
         Ok(())
@@ -626,21 +810,27 @@ impl Raster<'_> {
             return refuse("font");
         };
         let subtype = self.d.strict_name(&dict, b"Subtype")?;
-        let (truetype, composite) = match subtype.as_deref() {
-            Some(b"Type1" | b"MMType1") => (false, None),
-            Some(b"TrueType") => (true, None),
-            Some(b"Type0") => (false, Some(defer(self.composite(&dict))?)),
+        let (mut truetype, mut composite, mut type3) = (false, None, None);
+        match subtype.as_deref() {
+            Some(b"Type1" | b"MMType1") => {}
+            Some(b"TrueType") => truetype = true,
+            Some(b"Type0") => composite = Some(defer(self.composite(&dict))?),
+            Some(b"Type3") => type3 = Some(self.type3(&dict)?),
             _ => return refuse("font-type"),
-        };
+        }
         let widths = match composite {
-            None => self.widths(&dict)?,
+            None => self.widths(&dict, type3.as_ref())?,
             Some(_) => None,
         };
+        if type3.is_some() && widths.is_none() {
+            return refuse("font-widths");
+        }
         let font = Rc::new(Font {
             widths,
             composite,
             dict,
             truetype,
+            type3,
             program: OnceCell::new(),
             _held: [tables, held],
         });
@@ -649,6 +839,36 @@ impl Raster<'_> {
             self.fonts.insert(id, Rc::clone(&font));
         }
         Ok(font)
+    }
+
+    /// Reads the Type 3 font `dict`, not its glyphs.
+    fn type3(&mut self, dict: &Dict) -> Flow<Type3> {
+        let matrix = self.entry_numbers::<6>(dict, b"FontMatrix", "font")?;
+        let procs = self.entry(dict, b"CharProcs")?;
+        let (Some(matrix), Some((Object::Dict(procs), _held))) = (matrix, procs) else {
+            return refuse("font");
+        };
+        // It turns the advance, which some viewers follow and others do not.
+        if matrix[1] != 0.0 {
+            return refuse("font-matrix");
+        }
+        let encoding = self.encoding(dict)?;
+        let names = encoding.names(NO_NAMES);
+        let mut glyphs = Vec::new();
+        glyphs.try_reserve_exact(names.len())?;
+        for name in names {
+            let mut glyph = None;
+            if !name.is_empty() {
+                self.meter.search(&procs)?;
+                glyph = procs.find(name).filter(|o| matches!(o, Object::Ref(_)));
+            }
+            glyphs.push(glyph.cloned());
+        }
+        Ok(Type3 {
+            matrix: Matrix(matrix),
+            glyphs,
+            blank: names.map(is_space),
+        })
     }
 
     /// Applies `/Font [font size]` of a graphics state parameter dictionary.
@@ -676,8 +896,8 @@ impl Raster<'_> {
         }
     }
 
-    /// `/Widths` in ems.
-    fn widths(&mut self, dict: &Dict) -> Flow<Option<Box<[f64; 256]>>> {
+    /// `/Widths` in ems. Those of a Type 3 font are in glyph space.
+    fn widths(&mut self, dict: &Dict, type3: Option<&Type3>) -> Flow<Option<Box<[f64; 256]>>> {
         let Some((widths, _held)) = self.entry(dict, b"Widths")? else {
             return Ok(None);
         };
@@ -687,12 +907,16 @@ impl Raster<'_> {
         };
         let (descriptor, _descriptor_held) = self.descriptor(dict)?;
         let missing = self.d.strict_number(&descriptor, b"MissingWidth")?;
-        let mut out = Box::new([missing.unwrap_or(0.0) / 1000.0; 256]);
+        let ems = |width: f64| match type3 {
+            Some(font) => width * font.matrix.0[0],
+            None => width / 1000.0,
+        };
+        let mut out = Box::new([ems(missing.unwrap_or(0.0)); 256]);
         for (code, width) in (first..=255).zip(&widths) {
             let width = self.number(width)?;
             let slot = usize::try_from(code).ok().and_then(|c| out.get_mut(c));
             if let Some(slot) = slot {
-                *slot = width / 1000.0;
+                *slot = ems(width);
             }
         }
         Ok(Some(out))

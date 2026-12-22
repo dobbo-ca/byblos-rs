@@ -489,8 +489,10 @@ impl Raster<'_> {
         };
         let stencil = self.d.strict_bool(&sd.dict, b"ImageMask")?;
         let stencil = stencil.unwrap_or(false);
-        if gs.uncolored && !stencil {
-            return refuse("pattern-color");
+        if let Some(what) = gs.uncolored
+            && !stencil
+        {
+            return refuse(what);
         }
         // As for a fill.
         if stencil && gs.overprint && gs.fill.overprints() {

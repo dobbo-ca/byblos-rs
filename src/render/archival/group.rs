@@ -253,7 +253,8 @@ impl Raster<'_> {
             return refuse(WHAT);
         };
         self.only_names(&form.dict, b"Subtype", &[b"Form"], WHAT)?;
-        if self.d.strict_entry(&form.dict, b"OC")?.is_some() {
+        // What a mask hides when its own layer is off is not settled.
+        if !self.in_view(&form.dict)? {
             return refuse("optional-content");
         }
         let mut pixel = NOTHING;
@@ -274,7 +275,7 @@ impl Raster<'_> {
         inner.start_group();
         inner.knockout = false;
         inner.cell = false;
-        inner.uncolored = false;
+        inner.uncolored = None;
         let id = self.d.identify(raw);
         self.form(&form, id, &inner, scope, depth)?;
         let canvas = std::mem::replace(&mut self.canvas, page);
