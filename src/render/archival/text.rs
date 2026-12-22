@@ -93,9 +93,16 @@ pub(super) struct TextObject {
     line: Matrix,
     /// Invisible text of unknown width was shown, so the position is not known.
     lost: bool,
+    /// That of the last glyph, while they knock each other out.
+    brush: Option<Brush>,
 }
 
 impl TextObject {
+    /// Whether it holds glyphs that are not opaque and knock each other out.
+    pub(super) fn translucent(&self) -> bool {
+        self.brush.is_some_and(|b| b.rgba[3] < u8::MAX)
+    }
+
     fn set(&mut self, m: Matrix) -> Flow<()> {
         self.line = finite(m)?;
         self.matrix = self.line;
@@ -306,6 +313,7 @@ impl Raster<'_> {
                     matrix: IDENTITY,
                     line: IDENTITY,
                     lost: false,
+                    brush: None,
                 };
                 if text.replace(object).is_some() {
                     return refuse("text-object");
@@ -421,7 +429,8 @@ impl Raster<'_> {
                 if text.lost {
                     return refuse("text-position");
                 }
-                self.glyph(font, code, &text.matrix, gs)?;
+                let brush = self.text_brush(text, gs)?;
+                self.glyph(font, code, &text.matrix, gs, brush)?;
             }
             let Some(width) = self.advance(font, code)? else {
                 if visible {
@@ -455,8 +464,36 @@ impl Raster<'_> {
         Ok(advance.and_then(|a| a.get(usize::from(code)).copied()))
     }
 
+    /// The brush for the next glyph of `text`. The glyphs of a text object do not mix with each
+    /// other where they overlap (ISO 32000-1 9.3.8), so those of one colour are one paint.
+    fn text_brush(&mut self, text: &mut TextObject, gs: &State) -> Flow<Brush> {
+        if !gs.text_knockout {
+            return self.brush(gs.fill, gs.fill_alpha, gs);
+        }
+        let rgba = gs.fill.under(gs.fill_alpha);
+        if let Some(last) = text.brush {
+            if last.rgba == rgba {
+                return Ok(last);
+            }
+            // What was below the glyphs before is not kept.
+            if last.rgba[3] < u8::MAX || gs.fill_alpha < u8::MAX {
+                return refuse("text-knockout");
+            }
+        }
+        let brush = self.brush(gs.fill, gs.fill_alpha, gs)?;
+        text.brush = Some(brush);
+        Ok(brush)
+    }
+
     /// Paints the glyph of `code` at the text matrix `matrix`.
-    fn glyph(&mut self, font: &Font, code: u16, matrix: &Matrix, gs: &State) -> Flow<()> {
+    fn glyph(
+        &mut self,
+        font: &Font,
+        code: u16,
+        matrix: &Matrix,
+        gs: &State,
+        brush: Brush,
+    ) -> Flow<()> {
         let program = self.program(font)?;
         let id = program.id(code);
         if id == 0 {
@@ -538,7 +575,7 @@ impl Raster<'_> {
             .retain(|s| s.pts.iter().any(|p| Some(p) != s.pts.first()));
         self.points.points -= points - path_points(&path.subs);
 
-        self.fill(&path, false, gs)?;
+        self.fill(&path, false, gs, brush)?;
         path.reset(&mut self.points);
         self.bends = bends;
         Ok(())

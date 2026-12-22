@@ -1,0 +1,65 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [9 0 R] /NeedAppearances false >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Group << /S /Transparency /CS /DeviceRGB >> /Resources << /ExtGState << /H << /ca 0.5 /CA 0.25 >> >> /XObject << /X 5 0 R >> /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents 4 0 R /Annots [7 0 R 8 0 R 9 0 R 10 0 R 11 0 R] >>
+endobj
+4 0 obj
+<< /Length 185 >>
+stream
+1 0 0 rg 50 50 200 200 re f /H gs 0 0 1 rg 150 150 200 200 re B
+12 w 1 j 1 J 60 400 m 300 420 l 80 600 l 320 620 l S
+BT /F 48 Tf -8 Tc 300 700 Td (Half) Tj ET
+q 1 0 0 1 300 0 cm /X Do Q
+endstream
+endobj
+5 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 50] /Length 28 >>
+stream
+0 0 60 50 re 40 0 60 50 re f
+endstream
+endobj
+6 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 40 20] /Matrix [0 1 -1 0 0 0] /Group << /S /Transparency >> /Resources << /ExtGState << /G << /ca 0.4 >> >> >> /Length 52 >>
+stream
+/G gs 0 1 0 rg 0 0 40 20 re f 0 G 2 w 1 1 38 18 re S
+endstream
+endobj
+7 0 obj
+<< /Type /Annot /Subtype /Stamp /F 4 /Rect [400 300 500 500] /AP << /N 6 0 R >> >>
+endobj
+8 0 obj
+<< /Type /Annot /Subtype /Link /Rect [100 700 200 720] /Border [0 0 0] >>
+endobj
+9 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Btn /T (a) /F 4 /Rect [400 550 420 570] /V /On /AS /On /AP << /N << /On 5 0 R >> >> >>
+endobj
+10 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Btn /T (b) /F 4 /Rect [430 550 450 570] /AS /Off /AP << /N << /On 5 0 R >> >> >>
+endobj
+11 0 obj
+<< /Type /Annot /Subtype /Popup /F 28 /Rect [500 600 600 700] >>
+endobj
+xref
+0 12
+0000000000 65535 f 
+0000000009 00000 n 
+0000000113 00000 n 
+0000000170 00000 n 
+0000000498 00000 n 
+0000000734 00000 n 
+0000000861 00000 n 
+0000001115 00000 n 
+0000001213 00000 n 
+0000001302 00000 n 
+0000001442 00000 n 
+0000001577 00000 n 
+trailer
+<< /Size 12 /Root 1 0 R >>
+startxref
+1658
+%%EOF

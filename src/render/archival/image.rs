@@ -535,6 +535,11 @@ impl Raster<'_> {
             picture = Some(layer);
         }
 
+        let soft = matches!(mask, Some((_, Role::Soft)));
+        if gs.knockout && (soft || gs.fill_alpha < u8::MAX) {
+            return refuse("knockout-group");
+        }
+
         let [r, g, b, _] = gs.fill.rgba;
         let (x0, y0, x1, y1) = place.clip.bounds();
         for y in y0..y1 {
@@ -550,13 +555,15 @@ impl Raster<'_> {
                     continue;
                 }
                 let alpha = match &mask {
-                    None => 255,
+                    None => u8::MAX,
                     Some((layer, role)) => match layer.pixel((x, y), &mut self.meter)? {
                         None => 0,
                         Some([v, ..]) if *role == Role::Soft => v,
                         Some([v, ..]) => 255 - v,
                     },
                 };
+                let alpha = u32::from(alpha) * u32::from(gs.fill_alpha);
+                let alpha = ((alpha + 127) / 255) as u8;
                 if alpha == 0 {
                     continue;
                 }
@@ -567,11 +574,7 @@ impl Raster<'_> {
                 let Some(source) = source else {
                     continue;
                 };
-                let alpha = u32::from(alpha);
-                for (d, s) in p.iter_mut().zip(source) {
-                    let mixed = u32::from(s) * alpha + u32::from(*d) * (255 - alpha);
-                    *d = ((mixed + 127) / 255) as u8;
-                }
+                mix(p, source, alpha);
             }
         }
         Ok(())

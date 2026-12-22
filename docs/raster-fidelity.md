@@ -29,3 +29,7 @@ There are no fixtures for refused pages (the unit tests assert those).
 
 The `image-*` fixtures draw images of large flat colour blocks, so that the two ways of resampling
 differ only at the edges of the blocks.
+
+The `alpha-*` fixtures paint at a constant alpha of a half. None fills and strokes one path at once:
+the stroke then replaces the fill below it (ISO 32000-1 11.7.4.4), which renderers do not all follow,
+so a unit test asserts it. The `annot-*` fixtures put annotations over the page.

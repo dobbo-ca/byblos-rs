@@ -1,8 +1,8 @@
 //! Strokes (ISO 32000-1 8.4.3 and 8.5.3.2), under the scan rule of fills.
 //!
 //! A stroke is cut into simple pieces: the body of each segment or dash, the joins and the caps.
-//! Every piece is scanned by itself in the one opaque colour, so the ink is the union of them and
-//! no overlap punches a hole. A colour that is not opaque would need that union as a mask first.
+//! Every piece is scanned by itself in the one colour, so the ink is the union of them and no
+//! overlap punches a hole. A colour that is not opaque marks a pixel once for all of them.
 //!
 //! The pen is a circle in user space. Directions, lengths and corners are worked out there and
 //! only offsets go through the CTM, so a CTM that stretches or shears does the same to the pen.

@@ -170,6 +170,48 @@ const FIXTURES: &[(&str, &str)] = &[
         "cid-opentype",
         "BT /CIDO 48 Tf 12 48 Td <000100020003> Tj ET",
     ),
+    // Everything that is not opaque is at a half.
+    (
+        "alpha-fills",
+        "/HALF gs 1 0 0 rg 10 10 80 80 re f 0 0 1 rg 50 50 80 80 re f",
+    ),
+    (
+        "alpha-strokes",
+        "/HALF gs 14 w 1 J 1 j 20 20 m 120 30 l 30 110 l 124 120 l S",
+    ),
+    (
+        "alpha-image",
+        "0 0 1 rg 0 0 72 144 re f /HALF gs q 120 0 0 120 12 12 cm /RGB Do Q",
+    ),
+    (
+        "alpha-text",
+        "/HALF gs BT /SANS 48 Tf 12 84 Td (Ag&) Tj 0 -60 Td (Rq8) Tj ET",
+    ),
+    ("annot-fitted", "0.5 g 10 10 30 30 re f"),
+    ("annot-turned", "0.5 g 10 10 60 30 re f"),
+    ("annot-states", "0.5 g 64 64 16 16 re f"),
+];
+
+/// The annotations of the fixtures that have any. Object 5 is the form `/F0`, and 7 is `/TURN`.
+const ANNOTATIONS: &[(&str, &str)] = &[
+    (
+        "annot-fitted",
+        "<< /Type /Annot /Subtype /Stamp /F 4 /Rect [20 60 130 120] /AP << /N 5 0 R >> >>",
+    ),
+    (
+        "annot-turned",
+        "<< /Type /Annot /Subtype /Stamp /F 4 /Rect [90 20 30 130] /AP << /N 7 0 R >> >>",
+    ),
+    // One in each of two states, one that is hidden and a link that has no border.
+    (
+        "annot-states",
+        "<< /Type /Annot /Subtype /Stamp /F 4 /Rect [10 80 60 130] /AS /On \
+         /AP << /N << /On 5 0 R /Off 7 0 R >> >> >> \
+         << /Type /Annot /Subtype /Widget /FT /Btn /T (b) /F 4 /Rect [80 80 130 130] /AS /Off \
+         /AP << /N << /On 5 0 R >> >> >> \
+         << /Type /Annot /Subtype /Stamp /F 6 /Rect [10 10 60 60] /AP << /N 5 0 R >> >> \
+         << /Type /Annot /Subtype /Link /Rect [80 10 130 60] /Border [0 0 0] >>",
+    ),
 ];
 
 /// The fixtures compared again at the production resolutions, with the tighter radius.
@@ -679,6 +721,14 @@ fn images() -> Vec<(&'static str, String)> {
     vec![
         // The soft mask of /SOFT, which names it by its number.
         ("SM", image(8, "", GRAY, &alpha)),
+        // A form too, whose left end is at the bottom: the appearance of an annotation.
+        (
+            "TURN",
+            stream(
+                "/Type /XObject /Subtype /Form /BBox [0 0 40 20] /Matrix [0 1 -1 0 0 0]",
+                FORM,
+            ),
+        ),
         ("G8", image(8, "", GRAY, &gray)),
         ("RGB", image(8, "", RGB, &rgb)),
         (
@@ -717,9 +767,9 @@ fn images() -> Vec<(&'static str, String)> {
     ]
 }
 
-/// A one page document with `content`, the form `/F0`, the images of `images` and the fonts of
-/// `fonts` and `composite_fonts`.
-fn pdf(content: &str) -> Vec<u8> {
+/// A one page document with `content`, the annotations `annots`, the form `/F0`, the images of
+/// `images` and the fonts of `fonts` and `composite_fonts`.
+fn pdf(content: &str, annots: &str) -> Vec<u8> {
     let form = "/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Matrix [1 0 0 1 10 10]";
     let images = images();
     let mut resources = "/F0 5 0 R".to_string();
@@ -756,9 +806,9 @@ fn pdf(content: &str) -> Vec<u8> {
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
         format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {SIDE} {SIDE}] \
-             /Resources << /XObject << {resources} >> /Font << {font_names} >> >> \
-             /Contents 4 0 R >>"
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {SIDE} {SIDE}] /Annots [{annots}] \
+             /Resources << /XObject << {resources} >> /Font << {font_names} >> \
+             /ExtGState << /HALF << /ca 0.5 /CA 0.5 >> >> >> /Contents 4 0 R >>"
         ),
         stream("", content),
         stream(form, FORM),
@@ -826,7 +876,9 @@ fn ppm(data: &[u8]) -> Option<Page> {
 
 /// Compares one fixture, prints its numbers and tells whether they are within the bounds.
 fn check(dir: &Path, name: &str, content: &str, dpi: u32) -> Result<bool, Box<dyn Error>> {
-    let data = pdf(content);
+    let annots = ANNOTATIONS.iter().find(|a| a.0 == name);
+    let annots = annots.map_or("", |a| a.1);
+    let data = pdf(content, annots);
     let file = dir.join(format!("{name}.pdf"));
     fs::write(&file, &data)?;
     let (ours, theirs) = (ours(data, dpi)?, reference(&file, dpi)?);
