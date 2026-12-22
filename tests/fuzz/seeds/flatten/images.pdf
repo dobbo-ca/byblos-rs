@@ -1,0 +1,98 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /ColorSpace << /C0 [/Indexed /DeviceRGB 1 <FF000000FF00>] >> /XObject << /Gray 5 0 R /Two 6 0 R /Fax 9 0 R /Bits 10 0 R /Cmyk 11 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<<  /Length 489 >>
+stream
+q 200 0 0 100 50 650 cm /Gray Do Q
+q 100 40 -40 100 350 600 cm /Gray Do Q
+q 3 0 0 2 50 600 cm /Gray Do Q
+q 0 100 -100 0 200 480 cm /Two Do Q
+q 0 0 1 rg 200 0 0 100 250 450 cm /Fax Do Q
+q 100 0 0 100 50 350 cm /Bits Do Q
+q 100 0 30 -100 250 420 cm /Cmyk Do Q
+q 100 0 0 50 50 200 cm BI /W 2 /H 2 /BPC 1 /CS /C0 /F /AHx ID 4080> EI Q
+q 1 0 0 rg 100 0 0 50 200 200 cm BI /W 8 /H 1 /IM true /D [1 0] /F [/AHx /RL] ID 00A580> EI Q
+q 100 0 0 50 350 200 cm BI /W 1 /H 1 /BPC 8 /CS /RGB ID abc EI Q
+endstream
+endobj
+5 0 obj
+<< /Type /XObject /Subtype /Image /Width 4 /Height 2 /BitsPerComponent 8 /ColorSpace /DeviceGray /Decode [1 0] /Mask [0 10] /Filter /ASCIIHexDecode /Length 18 >>
+stream
+0055AAFF 40801020>
+endstream
+endobj
+6 0 obj
+<< /Type /XObject /Subtype /Image /Width 4 /Height 1 /BitsPerComponent 4 /ColorSpace [/Indexed [/ICCBased 8 0 R] 2 (abcdefghi)] /SMask 7 0 R /Filter /ASCIIHexDecode /Length 5 >>
+stream
+0121>
+endstream
+endobj
+7 0 obj
+<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 16 /ColorSpace /DeviceGray /Filter /ASCIIHexDecode /Length 18 >>
+stream
+FFFF8000 40000000>
+endstream
+endobj
+8 0 obj
+<< /N 3 /Alternate /DeviceRGB /Length 0 >>
+stream
+
+endstream
+endobj
+9 0 obj
+<< /Type /XObject /Subtype /Image /Width 8 /Height 1 /ImageMask true /Filter [/ASCIIHexDecode /CCITTFaxDecode] /DecodeParms [null << /K -1 /Columns 8 >>] /Length 5 >>
+stream
+2F40>
+endstream
+endobj
+10 0 obj
+<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 1 /ColorSpace /DeviceGray /Filter [/ASCIIHexDecode /JBIG2Decode] /Length 143 >>
+stream
+000000003000010000001300000001000000010000000000000000010000000000012700010000001e00000001000000010000000000000000000803fffdff02fefefeff7fffac>
+endstream
+endobj
+11 0 obj
+<< /Type /XObject /Subtype /Image /Width 16 /Height 12 /BitsPerComponent 8 /ColorSpace /DeviceCMYK /Decode [1 0 1 0 1 0 1 0] /Filter [/ASCIIHexDecode /DCTDecode] /Length 979 >>
+stream
+ffd8ffee000e41646f626500640000000000ffdb0043000302020302020303030304030304050805
+050404050a070706080c0a0c0c0b0a0b0b0d0e12100d0e110e0b0b1016101113141515150c0f1718
+16141812141514ffc0001408000c0010044311004d11005911004b1100ffc4001f00000105010101
+01010100000000000000000102030405060708090a0bffc400b51000020103030204030505040400
+00017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282
+090a161718191a25262728292a3435363738393a434445464748494a535455565758595a63646566
+6768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3
+b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5
+f6f7f8f9faffda000e0443004d0059004b00003f00f0cff863dffa723ff7cd7867fc31effd391ffb
+e6bdc7fe1b0bfe9f7ff1eafd53a3fe18f7fe9c8ffdf347fc31effd391ffbe68ff86c2ffa7dff00c7
+a8afd7ff00f8567a07fcf9fea3fc2bf5ff00fe159e81ff003e7fa8ff000afc80ff008599afff00cf
+e7e87fc68a3fe159e81ff3e7fa8ff0a3fe159e81ff003e7fa8ff000a3fe1666bff00f3f9fa1ff1a2
+bfffd9>
+endstream
+endobj
+xref
+0 12
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000355 00000 n 
+0000000896 00000 n 
+0000001109 00000 n 
+0000001325 00000 n 
+0000001512 00000 n 
+0000001588 00000 n 
+0000001793 00000 n 
+0000002121 00000 n 
+trailer
+<< /Size 12 /Root 1 0 R >>
+startxref
+3311
+%%EOF

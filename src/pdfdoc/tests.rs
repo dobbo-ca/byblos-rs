@@ -82,7 +82,7 @@ pub(crate) fn stream_obj(dict: &str, data: &[u8]) -> Vec<u8> {
 }
 
 /// A zlib stream of `data` as stored blocks (at most 65535 bytes), and its Adler-32.
-fn zlib_stored(data: &[u8]) -> Vec<u8> {
+pub(crate) fn zlib_stored(data: &[u8]) -> Vec<u8> {
     assert!(data.len() <= 0xffff);
     let mut z = vec![0x78, 0x01, 0x01];
     let n = data.len() as u16;
@@ -100,7 +100,7 @@ fn zlib_stored(data: &[u8]) -> Vec<u8> {
 
 /// A zlib stream (fixed Huffman) of `n` zero bytes: a literal, then matches of distance 1.
 /// 258 bytes cost 13 bits, so a bomb of megabytes is a few kilobytes.
-fn zlib_zeros(n: usize) -> Vec<u8> {
+pub(crate) fn zlib_zeros(n: usize) -> Vec<u8> {
     struct Bits {
         out: Vec<u8>,
         acc: u32,
@@ -1672,4 +1672,27 @@ fn strict_page_inherits_along_the_kids_path() {
     ]);
     let p = open_default(&data).strict_page(1, &never()).unwrap();
     assert_eq!(p.media_box, rect(0.0, 0.0, 1200.0, 1700.0));
+}
+
+/// An image is decoded each time it is drawn, so only the parameters that are read are copied.
+#[test]
+fn strict_image_data_copies_only_the_parameters_it_reads() {
+    use pdf::object::{Object, StreamDict};
+    let data = strict_pdf("", &[b"<< /K -1 /Other (xxxxxxxx) >>".to_vec()]);
+    let mut d = open_default(&data);
+    d.strict_page(1, &never()).unwrap();
+    let mut dict = pdf::object::Dict::default();
+    let parms = Object::Ref(pdf::object::Ref {
+        num: 4,
+        generation: 0,
+    });
+    dict.set(b"DecodeParms", parms);
+    let filter = pdf::object::PdfFilter {
+        name: b"CCITTFaxDecode".to_vec(),
+        decode_parms: None,
+    };
+    let mut sd = StreamDict::new(dict, 0, None, None, vec![filter]);
+    let got = d.strict_image_data(&mut sd, 1 << 20, &mut |_| Ok(()), &never());
+    let parms = got.unwrap().1.unwrap().decode_parms.unwrap();
+    assert!(parms.find(b"K").is_some() && parms.find(b"Other").is_none());
 }

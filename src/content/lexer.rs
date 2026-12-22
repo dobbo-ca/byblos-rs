@@ -33,7 +33,8 @@ pub enum Kind {
 pub struct Token<'a> {
     pub kind: Kind,
     pub num: f64,
-    /// A [`Kind::Number`] whose text did not parse in full: `num` is a guess.
+    /// A [`Kind::Number`] whose text did not parse in full: `num` is a guess. A
+    /// [`Kind::InlineImage`] whose end was searched for as `EI`: `data` is a guess.
     pub damaged: bool,
     pub text: Cow<'a, [u8]>,
     /// A string whose `text` is a slice of the source buffer, not a copy: it holds no bytes of
@@ -70,6 +71,9 @@ impl<'a> Token<'a> {
 pub struct Lexer<'a> {
     src: &'a [u8],
     pos: usize,
+    /// The next `~>` and `>` that an inline image searched for, by [`Lexer::find_eod`]. Kept, so
+    /// that the searches of all the images of a stream are linear in its length.
+    eod: [Option<(usize, Option<usize>)>; 2],
 }
 
 fn is_white(c: u8) -> bool {
@@ -141,7 +145,27 @@ fn parse_prefix_float(s: &[u8]) -> f64 {
 impl<'a> Lexer<'a> {
     /// A lexer over `src`, positioned at its start.
     pub fn new(src: &'a [u8]) -> Self {
-        Lexer { src, pos: 0 }
+        Lexer {
+            src,
+            pos: 0,
+            eod: [None; 2],
+        }
+    }
+
+    /// Where `marker` next is, the end of `src` when it is nowhere, and where the `EI` after it is
+    /// when only white space is between them.
+    fn find_eod(&self, marker: &[u8]) -> (usize, Option<usize>) {
+        let rest = self.src.get(self.pos..).unwrap_or_default();
+        let Some(i) = find(rest, marker) else {
+            return (self.src.len(), None);
+        };
+        let at = self.pos + i;
+        let mut end = at + marker.len();
+        while self.byte(end).is_some_and(is_white) {
+            end += 1;
+        }
+        let ei = self.byte(end) == Some(b'E') && self.byte(end + 1) == Some(b'I');
+        (at, ei.then_some(end))
     }
 
     fn byte(&self, i: usize) -> Option<u8> {
@@ -453,17 +477,18 @@ impl<'a> Lexer<'a> {
         if !hdr.eod.is_empty() {
             // Same contract as the computed length: the marker fixes the end, and EI has to be
             // there, or the search takes over.
-            let rest = self.src.get(self.pos..).unwrap_or_default();
-            if let Some(i) = find(rest, hdr.eod) {
-                let data_end = self.pos + i + hdr.eod.len();
-                let mut end = data_end;
-                while self.byte(end).is_some_and(is_white) {
-                    end += 1;
+            let slot = usize::from(hdr.eod == b">");
+            let (at, ei) = match self.eod[slot] {
+                Some(found) if found.0 >= self.pos => found,
+                _ => {
+                    let found = self.find_eod(hdr.eod);
+                    self.eod[slot] = Some(found);
+                    found
                 }
-                if self.byte(end) == Some(b'E') && self.byte(end + 1) == Some(b'I') {
-                    self.pos = end + 2;
-                    return Ok(image(data_end));
-                }
+            };
+            if let Some(end) = ei {
+                self.pos = end + 2;
+                return Ok(image(at + hdr.eod.len()));
             }
         }
         while self.pos + 1 < self.src.len() {
@@ -478,7 +503,10 @@ impl<'a> Lexer<'a> {
             {
                 self.pos += 2;
                 // The whitespace before EI is not sample data.
-                return Ok(image(self.pos - 3));
+                return Ok(Token {
+                    damaged: true,
+                    ..image(self.pos - 3)
+                });
             }
             self.pos += 1;
         }

@@ -47,7 +47,7 @@ use super::{be32, with_segment};
 use crate::bitmap::Bitmap;
 use crate::error::{Error, Result};
 use crate::limits::{Limits, check_cancel};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 
@@ -510,9 +510,34 @@ pub fn decode_embedded_stream_with_globals(
     limits: &Limits,
     cancel: &AtomicBool,
 ) -> Result<Bitmap> {
+    let (page, _) = decode(globals, s, limits, None, cancel)?;
+    Ok(page)
+}
+
+/// [`decode_embedded_stream_with_globals`] with its decode work: no more than `max_work` of it is
+/// done ([`Error::Limit`] `raster-work`), and what was done comes back with the page.
+pub(crate) fn strict_decode(
+    globals: &[u8],
+    s: &[u8],
+    limits: &Limits,
+    max_work: i64,
+    cancel: &AtomicBool,
+) -> Result<(Bitmap, i64)> {
+    decode(globals, s, limits, Some(max_work), cancel)
+}
+
+fn decode(
+    globals: &[u8],
+    s: &[u8],
+    limits: &Limits,
+    max_work: Option<i64>,
+    cancel: &AtomicBool,
+) -> Result<(Bitmap, i64)> {
     let mut buf = Vec::new();
     let s = join(globals, s, &mut buf, limits)?;
     let mut p = plan_stream(s)?;
+    p.budget.work_limit = max_work;
+    p.budget.check_work()?;
 
     let mut decoded: Vec<(Bitmap, RegionInfo)> = Vec::new();
     decoded.try_reserve_exact(p.region_count)?;
@@ -560,7 +585,7 @@ pub fn decode_embedded_stream_with_globals(
         check_cancel(cancel)?;
         composite(&mut out, b, info.x, info.y, info.op);
     }
-    Ok(out)
+    Ok((out, p.budget.work()))
 }
 
 /// `symbolsFor`: the symbol list a segment's referred-to dictionaries export, concatenated in
@@ -594,6 +619,73 @@ fn symbols_for(
         )));
     }
     Ok(out)
+}
+
+/// What the headers of a stream say of a decode of it, for [`strict_plan`].
+pub(crate) struct StrictPlan {
+    pub page: (usize, usize),
+    /// The most bytes that the decode holds, besides the two streams themselves.
+    pub bytes: u64,
+    /// The dictionaries and regions to decode.
+    pub segments: i64,
+    /// The symbols that all the dictionaries export: each one is an entry of a list.
+    pub exports: i64,
+}
+
+/// The headers of a stream, for output that replaces a page. On top of what [`page_size`] refuses,
+/// every segment that a dictionary or text region refers to has to come before it: the decoder
+/// passes over one that is missing, and numbers the symbols of the others wrongly.
+pub(crate) fn strict_plan(globals: &[u8], s: &[u8], limits: &Limits) -> Result<StrictPlan> {
+    let mut buf = Vec::new();
+    let s = join(globals, s, &mut buf, limits)?;
+    let p = plan_stream(s)?;
+
+    let mut seen: HashSet<u32> = HashSet::new();
+    seen.try_reserve(p.parsed.segs.len())?;
+    for sg in &p.parsed.segs {
+        let refers = matches!(
+            sg.typ,
+            SEG_TYPE_SYMBOL_DICTIONARY
+                | SEG_TYPE_IMMEDIATE_TEXT_REGION
+                | SEG_TYPE_IMMEDIATE_LOSSLESS_TEXT_REGION
+        );
+        if refers && !p.parsed.refs_of(sg).iter().all(|n| seen.contains(n)) {
+            return Err(bad(format!(
+                "jbig2: segment {} refers to a segment that is not before it",
+                sg.number
+            )));
+        }
+        seen.insert(sg.number);
+    }
+
+    let (mut dictionaries, mut exports) = (0u64, 0i64);
+    for sg in &p.work {
+        if sg.typ == SEG_TYPE_SYMBOL_DICTIONARY {
+            let h = parse_symbol_dict_header(sg.data)?;
+            dictionaries += 1;
+            // A list is no longer than the symbols the dictionary has to choose from.
+            exports += i64::from(h.num_ex).min(2 * MAX_STREAM_SYMBOLS);
+        }
+    }
+    // With symbols, everything decoded shares one budget of bytes; without them the headers
+    // say how large the bitmaps are. A symbol also has its `Bitmap`, and the lists that a
+    // dictionary or region puts together while it is decoded hold up to four times them all.
+    let symbols = MAX_STREAM_SYMBOLS as u64;
+    let (bitmaps, temporary) = if dictionaries == 0 {
+        (p.budget.bm_bytes, 0)
+    } else {
+        let each = size_of::<Bitmap>() as u64 + 16 + 4 * size_of::<Rc<Bitmap>>() as u64;
+        (MAX_STREAM_BITMAP_BYTES, symbols * each)
+    };
+    let lists = exports.unsigned_abs() * size_of::<Rc<Bitmap>>() as u64;
+    // The segment descriptors, the numbers they refer to and the input, once more.
+    let headers = 128 * p.parsed.segs.len() + 4 * p.parsed.refs.len() + s.len();
+    Ok(StrictPlan {
+        page: (p.page_w, p.page_h),
+        bytes: bitmaps.unsigned_abs() + temporary + lists + headers as u64,
+        segments: p.work.len() as i64,
+        exports,
+    })
 }
 
 /// `PageSize`: the page a stream resolves to, reading only its headers. Every refusal

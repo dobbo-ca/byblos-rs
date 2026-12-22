@@ -18,6 +18,7 @@ use super::segment_decode::{
     MAX_PAGE_PIXELS, MAX_REGION_OVERDRAW, MAX_STREAM_BITMAP_BYTES, OVERDRAW_FLOOR_PIXELS,
 };
 use crate::error::{Error, Result};
+use crate::limits::check;
 
 /// Bounds the symbols one stream may decode, over every dictionary in it. A header rule:
 /// SDNUMNEWSYMS is four bytes, so a 14-byte segment can ask for four billion bitmap slots.
@@ -55,9 +56,28 @@ pub struct StreamBudget {
     pub page_pixels: i64,
     /// `MAX_REGION_OVERDRAW * page_pixels + OVERDRAW_FLOOR_PIXELS`.
     pub placement_limit: i64,
+    /// What is left for [`StreamBudget::work`], for a caller that caps it.
+    pub(crate) work_limit: Option<i64>,
 }
 
 impl StreamBudget {
+    /// The decode work so far: an MQ decision for each pixel, the placed pixels, and about
+    /// thirty decisions for each instance.
+    pub(crate) fn work(&self) -> i64 {
+        let instances = self.instances.saturating_mul(30);
+        self.pixels
+            .saturating_add(self.placement)
+            .saturating_add(instances)
+    }
+
+    /// Called after a total has grown and before the work that it counts.
+    pub(crate) fn check_work(&self) -> Result<()> {
+        match self.work_limit {
+            Some(max) => check("raster-work", self.work(), max),
+            None => Ok(()),
+        }
+    }
+
     /// `chargeSymbols`.
     ///
     /// # Errors
@@ -85,7 +105,7 @@ impl StreamBudget {
             )));
         }
         self.instances += n;
-        Ok(())
+        self.check_work()
     }
 
     /// `chargeBitmap`: charges one symbol bitmap against the pixel and memory budgets. Called
@@ -107,7 +127,7 @@ impl StreamBudget {
                 self.pixels, self.bm_bytes
             )));
         }
-        Ok(())
+        self.check_work()
     }
 
     /// `chargePlacement`: charges one symbol instance's area, and counts it into the decode
@@ -127,6 +147,7 @@ impl StreamBudget {
                 self.placement, self.page_pixels
             )));
         }
+        self.check_work()?;
         add_decoded_pixels(w * h);
         Ok(())
     }

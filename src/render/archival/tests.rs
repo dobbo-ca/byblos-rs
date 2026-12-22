@@ -5,6 +5,8 @@ use super::*;
 use crate::opendoc::open_document;
 use crate::pdfdoc::tests::{stream_obj, strict_pdf};
 
+mod images;
+
 const BLACK: [u8; 3] = [0, 0, 0];
 const WHITE: [u8; 3] = [255, 255, 255];
 
@@ -251,7 +253,7 @@ const OPERATORS: [(&str, &str); 73] = [
     ("0 0 9 9 re b*", ""),
     ("0 0 9 9 re B*", ""),
     ("/P << >> BDC", ""),
-    ("BI /W 1 /H 1 /BPC 8 /CS /G ID x EI", "image"),
+    ("BI /W 1 /H 1 /BPC 8 /CS /G ID x EI", ""),
     ("/P BMC", ""),
     ("BT", "text"),
     ("BX", ""),

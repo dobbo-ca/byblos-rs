@@ -313,7 +313,12 @@ impl Clip {
         }
     }
 
-    fn is_empty(&self) -> bool {
+    /// The rectangle: its first column and row, and the ones past its last.
+    pub(super) fn bounds(&self) -> (i64, i64, i64, i64) {
+        (self.x0, self.y0, self.x1, self.y1)
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
         self.x0 >= self.x1 || self.y0 >= self.y1
     }
 

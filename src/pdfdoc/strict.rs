@@ -11,12 +11,65 @@ use super::{Doc, Rect};
 use crate::content;
 use crate::error::{Error, Result};
 use crate::limits::{Limits, check_cancel};
-use pdf::Held;
-use pdf::filter::{ASCII_HEX, ASCII85, FLATE, LZW, RUN_LENGTH};
-use pdf::object::{Array, Dict, Object, StreamDict};
+use pdf::filter::{ASCII_HEX, ASCII85, CCITT_FAX, DCT, FLATE, JBIG2, JPX, LZW, RUN_LENGTH};
+use pdf::object::{Array, Dict, Object, PdfFilter, StreamDict};
+use pdf::{Bytes, Held};
 use std::fmt::Display;
 use std::io::Read;
 use std::sync::atomic::AtomicBool;
+
+/// The filters whose output is bytes, and the ones whose output is an image.
+const BYTE_FILTERS: [&[u8]; 5] = [FLATE, LZW, ASCII85, ASCII_HEX, RUN_LENGTH];
+const IMAGE_CODECS: [&[u8]; 4] = [DCT, CCITT_FAX, JBIG2, JPX];
+
+/// The least cap on the output of a filter before the last one, in [`Doc::strict_image_data`].
+const MIN_LAYER_BYTES: i64 = 1 << 20;
+
+/// The decode parameters that are read: of a filter whose output is bytes, and of an image codec.
+const BYTE_PARMS: [&[u8]; 5] = [
+    b"Predictor",
+    b"Colors",
+    b"BitsPerComponent",
+    b"Columns",
+    b"EarlyChange",
+];
+const CODEC_PARMS: [&[u8]; 7] = [
+    b"K",
+    b"Columns",
+    b"Rows",
+    b"BlackIs1",
+    b"EncodedByteAlign",
+    b"ColorTransform",
+    b"JBIG2Globals",
+];
+
+/// The part of the decode parameters `o` of the filter `name` that is read, or `o` itself when it
+/// is null or a reference. Values that could be large are refused and not copied.
+fn pick_parms(o: &Object, name: &[u8]) -> Result<Object> {
+    let d = match o {
+        Object::Dict(d) => d,
+        Object::Null | Object::Ref(_) => return Ok(o.clone()),
+        _ => return Err(wrong_type(b"DecodeParms")),
+    };
+    let keys: &[&[u8]] = if IMAGE_CODECS.contains(&name) {
+        &CODEC_PARMS
+    } else {
+        &BYTE_PARMS
+    };
+    let mut out = Dict::default();
+    for &key in keys {
+        let Some(v) = d.find(key) else { continue };
+        let small = matches!(
+            v,
+            Object::Integer(_) | Object::Bool(_) | Object::Null | Object::Ref(_)
+        );
+        if !small {
+            return Err(wrong_type(key));
+        }
+        out.set(key, v.clone());
+    }
+    Ok(Object::Dict(out))
+}
 
 /// One page, read strictly.
 #[derive(Debug, Clone)]
@@ -411,16 +464,63 @@ impl Doc {
     /// codec (handed back undecoded), data in an external file, decode parameters that pdf-rs
     /// drops, and a cut-off layer (decoded as far as it goes).
     fn strict_decode(&mut self, sd: &mut StreamDict, cancel: &AtomicBool) -> Result<()> {
-        if sd.dict.find(b"F").is_some() {
-            return Err(refuse("stream data in an external file"));
-        }
-        let allowed = [FLATE, LZW, ASCII85, ASCII_HEX, RUN_LENGTH];
         if sd
             .filter_pipeline
             .iter()
-            .any(|f| !allowed.contains(&f.name.as_slice()))
+            .any(|f| !BYTE_FILTERS.contains(&f.name.as_slice()))
         {
             return Err(refuse("unsupported content stream filter"));
+        }
+        self.strict_load(sd, cancel)?;
+        self.strict_layers(sd, None, &mut |_| Ok(()), cancel)
+    }
+
+    /// The data of an image, of at most `cap` bytes, and its codec if it has one: then the data is
+    /// what the codec reads, and the parameters of the filter are its whole resolved dictionary.
+    /// `charge` is called with the bytes that each filter reads before it does. Nothing is counted
+    /// toward the page's stream cap.
+    ///
+    /// # Errors
+    /// [`Error::Limit`] `image-bytes` over `cap`; otherwise as [`Doc::strict_stream_content`].
+    pub(crate) fn strict_image_data(
+        &mut self,
+        sd: &mut StreamDict,
+        cap: i64,
+        charge: &mut dyn FnMut(usize) -> Result<()>,
+        cancel: &AtomicBool,
+    ) -> Result<(Bytes, Option<PdfFilter>)> {
+        self.strict_load(sd, cancel)?;
+        let codec = sd
+            .filter_pipeline
+            .pop_if(|f| IMAGE_CODECS.contains(&f.name.as_slice()));
+        if sd
+            .filter_pipeline
+            .iter()
+            .any(|f| !BYTE_FILTERS.contains(&f.name.as_slice()))
+        {
+            return Err(refuse("unsupported image filter"));
+        }
+        // Encoded data has no size to hold it to.
+        let cap = if codec.is_some() {
+            cap.saturating_mul(2).max(MIN_LAYER_BYTES)
+        } else {
+            cap
+        };
+        if sd.filter_pipeline.is_empty() {
+            sd.content = sd.raw.clone();
+        } else {
+            self.strict_layers(sd, Some(cap), charge, cancel)?;
+        }
+        let data = sd.content.take();
+        let data = data.unwrap_or_else(|| Bytes::new(Vec::new(), 0, None));
+        charge(data.len())?;
+        Ok((data, codec))
+    }
+
+    /// Loads the encoded bytes of `sd` and resolves its decode parameters.
+    fn strict_load(&mut self, sd: &mut StreamDict, cancel: &AtomicBool) -> Result<()> {
+        if sd.dict.find(b"F").is_some() {
+            return Err(refuse("stream data in an external file"));
         }
         // A lazy open leaves the bytes of a stream marked /Subtype /Image in the input.
         if self.lazy
@@ -434,16 +534,28 @@ impl Doc {
         if sd.raw.is_some() {
             sd.content = None;
         }
+        Ok(())
+    }
 
+    /// Runs the filters of `sd`. `cap` and `charge` are those of [`Doc::strict_image_data`];
+    /// without a cap those of a content stream apply.
+    fn strict_layers(
+        &mut self,
+        sd: &mut StreamDict,
+        cap: Option<i64>,
+        charge: &mut dyn FnMut(usize) -> Result<()>,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
         // One filter at a time, so that each layer's input is at hand to check.
         let pipeline = std::mem::take(&mut sd.filter_pipeline);
         if pipeline.is_empty() {
-            return self.strict_layer(sd, true, cancel);
+            return self.strict_layer(sd, true, None, cancel);
         }
         let layers = pipeline.len();
         let mut data = sd.raw.clone();
         for (i, f) in pipeline.into_iter().enumerate() {
             check_cancel(cancel)?;
+            charge(data.as_ref().map_or(0, |d| d.len()))?;
             let name = f.name.clone();
             let early_change = f
                 .decode_parms
@@ -453,7 +565,15 @@ impl Doc {
             sd.filter_pipeline = vec![f];
             sd.raw = data.clone();
             sd.content = None;
-            self.strict_layer(sd, i + 1 == layers, cancel)?;
+            let last = i + 1 == layers;
+            let cap = cap.map(|c| {
+                if last {
+                    c
+                } else {
+                    c.saturating_mul(2).max(MIN_LAYER_BYTES)
+                }
+            });
+            self.strict_layer(sd, last, cap, cancel)?;
             let input = data.as_deref().unwrap_or(&[]);
             self.strict_complete(&name, early_change, input, cancel)?;
             data = sd.content.clone();
@@ -463,42 +583,80 @@ impl Doc {
 
     /// Replaces each layer's decode parameters with resolved ones. pdf-rs drops a value that is
     /// a reference, and a `/DecodeParms` that is not a direct array beside an array `/Filter`.
+    /// Only the keys that are read are copied: an image is decoded each time it is drawn. Those of
+    /// an image codec are not resolved.
     fn strict_decode_parms(&mut self, sd: &mut StreamDict) -> Result<()> {
-        const KEYS: [&[u8]; 5] = [
-            b"Predictor",
-            b"Colors",
-            b"BitsPerComponent",
-            b"Columns",
-            b"EarlyChange",
-        ];
         let layers = sd.filter_pipeline.len();
-        let entries = match self.strict_entry(&sd.dict, b"DecodeParms")? {
-            None => return Ok(()),
-            _ if layers == 0 => return Ok(()),
-            Some(Object::Array(a)) if a.len() == layers => a,
-            Some(o @ Object::Dict(_)) if layers == 1 => vec![o],
-            Some(_) => return Err(wrong_type(b"DecodeParms")),
+        if layers == 0 {
+            return Ok(());
+        }
+        let Some(o) = sd.dict.find(b"DecodeParms").filter(|o| !o.is_null()) else {
+            return Ok(());
         };
+        let mut entries = Vec::new();
+        match self.strict_borrow(o)? {
+            Object::Array(a) if a.len() == layers => {
+                for (e, f) in a.iter().zip(&sd.filter_pipeline) {
+                    entries.push(pick_parms(e, &f.name)?);
+                }
+            }
+            e @ Object::Dict(_) if layers == 1 => {
+                for f in &sd.filter_pipeline {
+                    entries.push(pick_parms(e, &f.name)?);
+                }
+            }
+            _ => return Err(wrong_type(b"DecodeParms")),
+        }
         for (f, e) in sd.filter_pipeline.iter_mut().zip(&entries) {
-            f.decode_parms = match self.strict_resolve(e)? {
+            // An element that is a reference is still to be followed.
+            let d = match self.strict_borrow(e)? {
                 Object::Null => None,
-                Object::Dict(d) => {
+                o @ Object::Dict(_) => match pick_parms(o, &f.name)? {
+                    Object::Dict(d) => Some(d),
+                    _ => None,
+                },
+                _ => return Err(wrong_type(b"DecodeParms")),
+            };
+            f.decode_parms = match d {
+                Some(d) if !IMAGE_CODECS.contains(&f.name.as_slice()) => {
                     let mut out = Dict::default();
-                    for key in KEYS {
+                    for key in BYTE_PARMS {
                         if let Some(v) = self.strict_int(&d, key)? {
                             out.set(key, Object::Integer(v));
                         }
                     }
                     Some(out)
                 }
-                _ => return Err(wrong_type(b"DecodeParms")),
+                d => d,
             };
         }
         Ok(())
     }
 
-    fn strict_layer(&mut self, sd: &mut StreamDict, page: bool, cancel: &AtomicBool) -> Result<()> {
-        match self.decode(sd, page, cancel) {
+    /// Runs the one filter of `sd`, under `cap` or, without one, under the caps of a content
+    /// stream. `page` counts the bytes toward the page's total.
+    fn strict_layer(
+        &mut self,
+        sd: &mut StreamDict,
+        page: bool,
+        cap: Option<i64>,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let done = match cap {
+            None => self.decode(sd, page, cancel),
+            Some(max) => {
+                let mem = self.ctx.xref.mem().clone();
+                match sd.decode_with_limit(max, &mem, cancel) {
+                    Err(e) if e.is_decode_limit_exceeded() => Err(Error::Limit {
+                        name: "image-bytes",
+                        got: max.saturating_add(1),
+                        max,
+                    }),
+                    other => other.map_err(Error::from),
+                }
+            }
+        };
+        match done {
             Err(Error::Pdf(p)) => Err(refuse(p)),
             other => other,
         }
