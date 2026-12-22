@@ -1605,7 +1605,8 @@ impl Doc {
                         // nothing about it. Checked before the context is added, as pdf-go
                         // checks pdfcpu's own message: a filter name is document data.
                         let render = matches!(p.root(), pdf::Error::UnsupportedResource)
-                            && p.to_string().starts_with(&format!("image obj#{id} render "));
+                            && p.to_string()
+                                .starts_with(&format!("image obj#{id} render "));
                         let p = p.context(format!("byblos/pdfdoc: rendering image {id}"));
                         match self.color_space_name(&sd) {
                             space if render && !space.is_empty() => {
