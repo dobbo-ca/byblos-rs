@@ -322,6 +322,10 @@ fn cases() -> Vec<Case> {
                             text: "beta".to_string(),
                             bounds: Rect::new(130, 700, 170, 712),
                         },
+                        PositionedWord {
+                            text: "\u{e9}t\u{e9}".to_string(),
+                            bounds: Rect::new(180, 700, 210, 712),
+                        },
                     ]],
                 };
                 stamp_text_layer(&d, &tl, Some(PINNED), l, &never())

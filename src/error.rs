@@ -62,7 +62,7 @@ pub enum Error {
     MirroredOrientation,
     /// `ErrUnsupportedJBIG2Feature`, with the detail Go wraps around it.
     UnsupportedJbig2Feature(String),
-    /// `ErrUnstampableRune`: the rune is outside the glyphless font's coverage.
+    /// `ErrUnstampableRune`: the rune cannot be stamped (a control character).
     UnstampableRune(char),
     /// `ErrPassword`: the document needs a non-empty user password.
     Password,

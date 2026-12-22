@@ -5,6 +5,9 @@ synthetic pages with `Document::flatten_page` and with the distribution's `pdfto
 anti-aliasing off, and compares them (`examples/fidelity.rs`). `pdftoppm` is only run as a
 program in CI: nothing of it is linked, shipped or vendored.
 
+The same job stamps words outside ASCII, one of them Hebrew, on a blank page with
+`stamp_text_layer` and checks that `pdftotext` reads them back (the `text-layer` line of the log).
+
 Each measure is the worst 32x32 tile of the page. A pixel is ink when a channel is below 250.
 
 | Measure | Meaning | Bound |
