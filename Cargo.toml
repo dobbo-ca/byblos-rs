@@ -15,7 +15,7 @@ publish = false
 # output to Go's image types. It pins its own deflate-rs rev, bumped
 # separately from byblos's.
 [dependencies]
-pdf = { git = "https://github.com/dobbo-ca/pdf-rs", rev = "19d7419ce0e1edab39e07b3caedb3bd31ab5fb61" }
+pdf = { git = "https://github.com/dobbo-ca/pdf-rs", rev = "552cffbe641bd6eb4a82e9b62e8145ff0f63b21d" }
 jpeg = { git = "https://github.com/dobbo-ca/jpeg-rs", rev = "cf437ee624d3d06edc31d43733e0bde0f3685e96" }
 deflate = { git = "https://github.com/dobbo-ca/deflate-rs", rev = "211232f521f4378efd74f224df2fc05213cec94a" }
 png = { git = "https://github.com/dobbo-ca/png-rs", rev = "31aa8d98dc1b6c5c7c5fab8f94149095520a183a" }
