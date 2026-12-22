@@ -439,6 +439,22 @@ fn dict_offset(v: &[f64], len: usize) -> Option<usize> {
     Some(v0 as usize)
 }
 
+/// The scale of the `FontMatrix` in the DICT `dict`, `Some(None)` when it has none. Only the uniform
+/// axis-aligned [s 0 0 s 0 0] form maps onto sfnt's single unitsPerEm; anything else would render at
+/// the wrong shape.
+fn cff_font_scale(dict: &HashMap<i32, Vec<f64>>) -> Option<Option<f64>> {
+    let Some(m) = dict.get(&1207).filter(|m| !m.is_empty()) else {
+        return Some(None);
+    };
+    let &[m0, m1, m2, m3, m4, m5, ..] = m.as_slice() else {
+        return None;
+    };
+    if m0.is_nan() || m0 <= 0.0 || m1 != 0.0 || m2 != 0.0 || m3 != m0 || m4 != 0.0 || m5 != 0.0 {
+        return None;
+    }
+    Some(Some(m0))
+}
+
 /// `parseCFF`: parses the container structure of a bare CFF, plain or CID-keyed. `None` means the
 /// program cannot safely take the CFF path (malformed, or an Expert charset or encoding) and the
 /// caller degrades to widths-only.
@@ -462,16 +478,8 @@ pub fn parse_cff(p: &[u8]) -> Option<CffProgram<'_>> {
         fd_subrs: Vec::new(),
         fd_sel: Vec::new(),
     };
-    if let Some(m) = top.get(&1207).filter(|m| !m.is_empty()) {
-        // FontMatrix: upem = 1/m[0]. Only the uniform axis-aligned [s 0 0 s 0 0] form maps onto
-        // sfnt's single unitsPerEm; anything else would render at the wrong shape.
-        let &[m0, m1, m2, m3, m4, m5, ..] = m.as_slice() else {
-            return None;
-        };
-        if m0.is_nan() || m0 <= 0.0 || m1 != 0.0 || m2 != 0.0 || m3 != m0 || m4 != 0.0 || m5 != 0.0
-        {
-            return None;
-        }
+    if let Some(m0) = cff_font_scale(&top)? {
+        // upem = 1/m[0].
         let u = (1.0 / m0).round();
         if !(1.0..=65535.0).contains(&u) {
             return None;
@@ -528,6 +536,40 @@ pub fn parse_cff(p: &[u8]) -> Option<CffProgram<'_>> {
     };
     c.code2gid = cff_code2gid(p, encoding_off, &sids)?;
     Some(c)
+}
+
+/// The number of font DICTs of the CFF `p`, 1 when it is not CID-keyed, and the units per em of its
+/// outlines. In a CID-keyed program the `FontMatrix` of a font DICT multiplies that of the Top DICT,
+/// where [`parse_cff`] reads the latter alone. `None` for a malformed program, and when the font
+/// DICTs differ in scale.
+pub fn cff_font_dicts(p: &[u8]) -> Option<(usize, u16)> {
+    let (_, pos) = cff_index(p, usize::from(*p.get(2)?))?; // Name INDEX
+    let (tops, _) = cff_index(p, pos)?;
+    let top = cff_dict(tops.first()?)?;
+    let outer = cff_font_scale(&top)?;
+    let mut inner = vec![None];
+    if top.contains_key(&1230) {
+        let (fds, _) = cff_index(p, dict_offset(top.get(&1236)?, p.len())?)?;
+        if fds.is_empty() || fds.len() > 256 {
+            return None;
+        }
+        inner.clear();
+        for fd in fds {
+            inner.push(cff_font_scale(&cff_dict(fd)?)?);
+        }
+    }
+    let mut upem = None;
+    for scale in &inner {
+        let scale = match (outer, *scale) {
+            (Some(outer), Some(inner)) => outer * inner,
+            (one, other) => one.or(other).unwrap_or(0.001),
+        };
+        let units = (1.0 / scale).round();
+        if !(1.0..=65535.0).contains(&units) || *upem.get_or_insert(units) != units {
+            return None;
+        }
+    }
+    Some((inner.len(), upem? as u16))
 }
 
 /// `cffPrivateSubrs`: reads `dict`'s Private operand pair (size then offset) and returns that
@@ -889,6 +931,28 @@ impl<'a> CffProgram<'a> {
         None
     }
 
+    /// The local subrs that glyph `gid` calls: those of its font DICT in a CID-keyed program, and
+    /// none when it has no font DICT.
+    fn local_subrs(&self, gid: usize) -> &[&'a [u8]] {
+        if self.cid2gid.is_none() {
+            return &self.lsubrs;
+        }
+        let fd = self.fd_sel.get(gid).copied().unwrap_or(-1);
+        let subrs = usize::try_from(fd).ok();
+        let subrs = subrs.and_then(|fd| self.fd_subrs.get(fd));
+        subrs.map_or(&[][..], Vec::as_slice)
+    }
+
+    /// The charstring bytes that glyph `gid` runs. Over [`MAX_CHARSTRING_WORK`], where the count
+    /// stops, the glyph must not be loaded.
+    pub fn glyph_work(&self, gid: usize) -> i64 {
+        let mut work = 0;
+        if let Some(&cs) = self.charstrings.get(gid) {
+            self.walk_glyph(cs, self.local_subrs(gid), &mut work, MAX_CHARSTRING_WORK);
+        }
+        work
+    }
+
     /// `cffGateWork`: walks every reachable glyph (the synthetic cmap's 256 codes, or for a
     /// CID-keyed font all of them) and returns the work charged per GID; `None` means a glyph
     /// tripped `max_work` or a CID font tripped the whole-font cap. GID 0 is never reached. A
@@ -909,14 +973,7 @@ impl<'a> CffProgram<'a> {
             // and the font as a whole is capped at the 256-code gate's ceiling.
             let mut total = 0i64;
             for gid in 1..n {
-                let lsubrs: &[&'a [u8]] = match self.fd_sel.get(gid) {
-                    Some(&fd) if fd >= 0 => self
-                        .fd_subrs
-                        .get(fd as usize)
-                        .map(Vec::as_slice)
-                        .unwrap_or(&[]),
-                    _ => &[],
-                };
+                let lsubrs = self.local_subrs(gid);
                 if !self.walk_glyph(self.charstrings[gid], lsubrs, &mut work[gid], max_work) {
                     return None;
                 }
@@ -1352,6 +1409,8 @@ pub(super) mod tests {
         /// raw `fd_select` table; `sids` are then CIDs.
         fd_subrs: Option<Vec<Option<Vec<Vec<u8>>>>>,
         fd_select: Vec<u8>,
+        /// Extra bytes of every font DICT, e.g. a FontMatrix.
+        fd_extra: Vec<u8>,
     }
 
     /// Assembles a bare CFF (the exact bytes a /FontFile3 /Subtype /Type1C stream carries).
@@ -1396,12 +1455,13 @@ pub(super) mod tests {
         let fd_select_off = private_off + private.len() + lsubrs.len();
         let fd_array_off = fd_select_off + o.fd_select.len();
 
-        // FDArray: every font DICT is the fixed 11 bytes of a Private operand pair, so the INDEX
-        // length, which the private offsets inside it depend on, is known up front.
+        // FDArray: every font DICT is the 11 bytes of a Private operand pair and the extra ones,
+        // so the INDEX length, which the private offsets inside it depend on, is known up front.
         let mut fd_array = Vec::new();
         let mut fd_tail = Vec::new();
         if let Some(fds) = &o.fd_subrs {
-            let mut pos = fd_array_off + 2 + 1 + 2 * (fds.len() + 1) + 11 * fds.len();
+            let fdict_len = 11 + o.fd_extra.len();
+            let mut pos = fd_array_off + 2 + 1 + 2 * (fds.len() + 1) + fdict_len * fds.len();
             let mut font_dicts = Vec::new();
             for subs in fds {
                 let (mut priv_, mut sub) = (Vec::new(), Vec::new());
@@ -1412,6 +1472,7 @@ pub(super) mod tests {
                 }
                 let mut fdict = dict_int(dict_int(Vec::new(), priv_.len() as i32), pos as i32);
                 fdict.push(18);
+                fdict.extend_from_slice(&o.fd_extra);
                 font_dicts.push(fdict);
                 fd_tail.extend_from_slice(&priv_);
                 fd_tail.extend_from_slice(&sub);
@@ -1510,6 +1571,114 @@ pub(super) mod tests {
             strings: glyphs.iter().map(|(n, _)| n.as_bytes().to_vec()).collect(),
             ..CffOpts::default()
         })
+    }
+
+    /// A CID-keyed CFF: glyph i + 1 has the CID `cids[i]` and is a rectangle 500 high, 500 wide for
+    /// an even i and 250 for an odd one, which are drawn by the first subroutines of two font
+    /// DICTs. `scales` are those of the `FontMatrix` of the Top DICT and of the font DICTs, empty
+    /// for none.
+    pub(in crate::render) fn cid_font(cids: &[u16], scales: [&str; 2]) -> Vec<u8> {
+        let [top_extra, fd_extra] = scales.map(|scale| {
+            let mut matrix = Vec::new();
+            if !scale.is_empty() {
+                for s in [scale, "0", "0", scale, "0", "0"] {
+                    matrix.extend(t30(s));
+                }
+                matrix.extend_from_slice(&[12, 7]);
+            }
+            matrix
+        });
+        let mut charstrings = vec![t2cs!("endchar")];
+        let mut fd_select = vec![0, 0];
+        for i in 0..cids.len() {
+            charstrings.push(t2cs!(-107, "callsubr", "endchar"));
+            fd_select.push((i % 2) as u8);
+        }
+        let rect = |w: i32| {
+            Some(vec![t2cs!(
+                0, 0, "rmoveto", w, "hlineto", 500, "vlineto", -w, "hlineto", "return"
+            )])
+        };
+        build_cff(&CffOpts {
+            charstrings,
+            sids: Some(cids.to_vec()),
+            strings: vec![b"Adobe".to_vec(), b"Identity".to_vec()],
+            top_extra,
+            fd_subrs: Some(vec![rect(500), rect(250)]),
+            fd_select,
+            fd_extra,
+            ..CffOpts::default()
+        })
+    }
+
+    #[test]
+    fn font_dicts_and_their_scale() {
+        let cases = [
+            (["", ""], Some(1000)),
+            (["0.0005", ""], Some(2000)),
+            (["", "0.0005"], Some(2000)),
+            // The two are multiplied, whichever of them has the scale.
+            (["0.0005", "1"], Some(2000)),
+            (["1", "0.0005"], Some(2000)),
+            (["0.001", "0.001"], None),
+            (["", "1E1"], None),
+        ];
+        for (scales, upem) in cases {
+            let p = cid_font(&[7, 9], scales);
+            let got = cff_font_dicts(&p);
+            assert_eq!(got, upem.map(|upem| (2, upem)), "{scales:?}");
+        }
+        assert_eq!(cff_font_dicts(&cff_square_font()), Some((1, 1000)));
+        // One that is not uniform, and font DICTs that differ.
+        let mut skewed = t30("0.001");
+        skewed.extend([140, 139, 139, 139, 139, 12, 7]);
+        let p = build_cff(&CffOpts {
+            charstrings: vec![t2cs!("endchar")],
+            sids: Some(Vec::new()),
+            fd_subrs: Some(vec![None]),
+            fd_select: vec![0, 0],
+            fd_extra: skewed,
+            ..CffOpts::default()
+        });
+        assert_eq!(cff_font_dicts(&p), None);
+        let mut p = cid_font(&[7, 9], ["", "0.0005"]);
+        let real = t30("0.0005");
+        let last = p.windows(real.len()).rposition(|w| w == real).unwrap();
+        p[last..last + real.len()].copy_from_slice(&t30("0.0006"));
+        let xx = p[..last].windows(real.len()).rposition(|w| w == real);
+        let xx = xx.unwrap();
+        p[xx..xx + real.len()].copy_from_slice(&t30("0.0006"));
+        assert_eq!(cff_font_dicts(&p), None);
+        for len in 0..p.len() {
+            let _ = cff_font_dicts(&p[..len]);
+        }
+    }
+
+    /// A CID-keyed CFF whose glyphs, of the CIDs 7, 8 and 9, are empty, a bomb and one without a
+    /// font DICT.
+    pub(in crate::render) fn cid_bomb_font() -> Vec<u8> {
+        build_cff(&CffOpts {
+            charstrings: vec![
+                t2cs!("endchar"),
+                t2cs!(-107, "callsubr", "endchar"),
+                t2cs!(-107, "callsubr", "endchar"),
+                t2cs!(-107, "callsubr", "endchar"),
+            ],
+            sids: Some(vec![7, 8, 9]),
+            fd_subrs: Some(vec![Some(vec![t2cs!("return")]), Some(bomb_subrs())]),
+            fd_select: vec![0, 0, 0, 1, 9],
+            ..CffOpts::default()
+        })
+    }
+
+    #[test]
+    fn the_work_of_one_glyph_stops_at_the_cap() {
+        let p = cid_bomb_font();
+        let c = parse_cff(&p).expect("parses");
+        assert_eq!([0, 1, 3, 4].map(|gid| c.glyph_work(gid)), [1, 4, 2, 0]);
+        assert!(c.glyph_work(2) > MAX_CHARSTRING_WORK);
+        let p = cff_square_font();
+        assert_eq!(parse_cff(&p).expect("parses").glyph_work(1), 13);
     }
 
     /// The CID fixture: CID 7 (GID 1 through the charset-as-CID-map) is the square, drawn entirely

@@ -55,8 +55,11 @@ fn truetype(dict: &str, flags: i64, extra: &[(&[u8; 4], Vec<u8>)]) -> Vec<Vec<u8
     embedded(&dict, flags, "FontFile2", "", &data)
 }
 
-/// The program of the font `objs[0]`, which is object 5.
-fn load(objs: &[Vec<u8>]) -> std::result::Result<Program, &'static str> {
+/// What `f` reads from the font `objs[0]`, which is object 5.
+fn read<T>(
+    objs: &[Vec<u8>],
+    f: impl FnOnce(&mut Raster<'_>, &Font) -> Flow<T>,
+) -> std::result::Result<T, &'static str> {
     let (lim, never) = (Limits::default(), AtomicBool::new(false));
     let mut d = open(&pdf("", "", objs), &lim, &never).unwrap();
     let mem = d.ctx.xref.mem().clone();
@@ -81,11 +84,15 @@ fn load(objs: &[Vec<u8>]) -> std::result::Result<Program, &'static str> {
         num: 5,
         generation: 0,
     });
-    let got = r.font(&font).and_then(|font| r.load(&font));
+    let got = r.font(&font).and_then(|font| f(&mut r, &font));
     got.map_err(|stop| match stop {
         Stop::Refuse(what) => what,
         Stop::Fail(e) => panic!("{e}"),
     })
+}
+
+fn load(objs: &[Vec<u8>]) -> std::result::Result<Program, &'static str> {
+    read(objs, |r, font| r.load(font))
 }
 
 fn ids(objs: &[Vec<u8>], codes: &[u8]) -> Vec<u16> {
@@ -244,7 +251,7 @@ fn fonts_that_cannot_be_read_are_refused() {
     let font = |dict: &str| vec![format!("<< {dict} >>").into_bytes()];
     let widths = "/Subtype /Type1 /BaseFont /Helvetica /Widths";
     let cases = [
-        (font("/Subtype /Type0"), "font-type"),
+        (font("/Subtype /Type0"), "font"),
         (font("/Subtype /Type3"), "font-type"),
         (font(""), "font-type"),
         (vec![b"[1]".to_vec()], "font"),
@@ -558,6 +565,357 @@ fn caps_and_damage() {
             let got = try_flat(PAGE, content, &font);
             let refused = matches!(got, Err(Error::Unrenderable { .. }));
             assert!(got.is_ok() || refused, "{key} {len}: {got:?}");
+        }
+    }
+}
+
+/// A composite font: `encoding` is that of the font, `cid` extends its CIDFont, and the rest is as
+/// for [`embedded`].
+fn composite(encoding: &str, cid: &str, key: &str, file: &str, data: &[u8]) -> Vec<Vec<u8>> {
+    let mut objs = embedded("", 4, key, file, data);
+    let font = format!(
+        "<< /Subtype /Type0 /Encoding {encoding} \
+         /DescendantFonts [<< /FontDescriptor 6 0 R {cid} >>] >>"
+    );
+    objs[0] = font.into_bytes();
+    objs
+}
+
+/// A rectangle 500 wide and high for the CIDs 7 and 32, and one 250 wide for 9.
+fn cid_cff(encoding: &str, cid: &str) -> Vec<Vec<u8>> {
+    let data = cff::tests::cid_font(&[7, 9, 32], ["", ""]);
+    cid_type0(encoding, cid, &data)
+}
+
+fn cid_type0(encoding: &str, cid: &str, data: &[u8]) -> Vec<Vec<u8>> {
+    let cid = format!("/Subtype /CIDFontType0 {cid}");
+    composite(encoding, &cid, "FontFile3", "/Subtype /CIDFontType0C", data)
+}
+
+/// The CFF program `data` in an OpenType program of `upem` units per em.
+fn cid_opentype(upem: u16, data: Vec<u8>) -> Vec<Vec<u8>> {
+    let mut head = vec![0; 54];
+    head[18..20].copy_from_slice(&upem.to_be_bytes());
+    let data = ttf::opentype(&[(b"CFF ", data), (b"head", head)]);
+    let cid = "/Subtype /CIDFontType0";
+    composite("/Identity-H", cid, "FontFile3", "/Subtype /OpenType", &data)
+}
+
+/// Glyph 1 is a rectangle 500 wide and high, and 2 one 250 wide.
+fn cid_truetype(encoding: &str, cid: &str) -> Vec<Vec<u8>> {
+    let data = ttf::truetype(&[ttf::rect(500), ttf::rect(250)], &[]);
+    let cid = format!("/Subtype /CIDFontType2 {cid}");
+    composite(encoding, &cid, "FontFile2", "", &data)
+}
+
+/// `objs` and the stream `data`, object 8 after the three of a font.
+fn and_stream(mut objs: Vec<Vec<u8>>, dict: &str, data: &[u8]) -> Vec<Vec<u8>> {
+    objs.push(stream_obj(dict, data));
+    objs
+}
+
+/// Codes of one byte and of two.
+const CMAP: &[u8] = b"begincmap /WMode 0 def\n\
+    2 begincodespacerange <00> <7F> <8000> <FFFF> endcodespacerange\n\
+    1 begincidchar <20> 7 endcidchar\n\
+    2 begincidrange <41> <42> 9 <8000> <80FF> 27 endcidrange endcmap";
+
+/// The CIDs of the codes in `s`, and the glyphs of those.
+fn cids(objs: &[Vec<u8>], s: &[u8]) -> Vec<(u16, u16)> {
+    let got = read(objs, |r, font| {
+        let program = r.load(font)?;
+        let Some(Ok(font)) = &font.composite else {
+            return refuse("not composite");
+        };
+        let (mut out, mut rest) = (Vec::new(), s);
+        while let Some((cid, _, after)) = font.next_code(rest) {
+            out.push((cid, program.id(cid)));
+            rest = after;
+        }
+        assert!(rest.is_empty(), "{rest:?} is not a code");
+        Ok(out)
+    });
+    got.unwrap()
+}
+
+#[test]
+fn codes_become_cids_and_cids_glyphs() {
+    let keyed = || cff::tests::cid_font(&[7, 9, 32], ["", ""]);
+    let named = cff::tests::rect_font(&GLYPHS, &CFF_ENCODING);
+    let map = [0, 0, 0, 0, 0, 2, 0, 1, 0];
+    let codes = &b"\x00\x07\x00\x09\x00\x01\x00\x20"[..];
+    let by_charset = vec![(7, 1), (9, 2), (1, 0), (32, 3)];
+    let low = &b"\x00\x02\x00\x03\x00\x04"[..];
+    let same = vec![(2, 2), (3, 3), (4, 4)];
+    let mapped = vec![(2, 2), (3, 1), (4, 0)];
+    let identity = "/CIDToGIDMap /Identity";
+    let cases = [
+        (cid_cff("/Identity-H", ""), codes, by_charset.clone()),
+        (cid_cff("/Identity-V", ""), codes, by_charset.clone()),
+        (cid_opentype(1000, keyed()), codes, by_charset),
+        // Without CIDs in the program, the CID is the glyph.
+        (cid_type0("/Identity-H", "", &named), low, same.clone()),
+        (cid_opentype(1000, named), low, same.clone()),
+        (cid_truetype("/Identity-H", ""), low, same.clone()),
+        (cid_truetype("/Identity-H", identity), low, same),
+        // Two bytes to a CID. The third entry is cut off.
+        (
+            and_stream(cid_truetype("/Identity-H", "/CIDToGIDMap 8 0 R"), "", &map),
+            low,
+            mapped,
+        ),
+        (
+            and_stream(cid_cff("8 0 R", ""), "/WMode 0", CMAP),
+            &b"\x20A\x80\x05B"[..],
+            vec![(7, 1), (9, 2), (32, 3), (10, 0)],
+        ),
+    ];
+    for (objs, s, want) in cases {
+        let dict = String::from_utf8_lossy(&objs[0]).into_owned();
+        assert_eq!(cids(&objs, s), want, "{dict}");
+    }
+}
+
+#[test]
+fn metrics_of_a_cid() {
+    // The advance and the origin of a CID.
+    let metrics = |encoding: &str, cid: &str, of: u16| {
+        let got = read(&cid_cff(encoding, cid), |_, font| match &font.composite {
+            Some(Ok(font)) => Ok((font.advance(of), font.origin(of))),
+            _ => refuse("not composite"),
+        });
+        got.unwrap()
+    };
+    let w = "/DW 750 /W [1 [125 250] 5 7 500 7 [625] 65534 70000 1]";
+    let widths = [(0, 0.75), (1, 0.125), (2, 0.25), (3, 0.75), (5, 0.5)];
+    for (cid, width) in widths {
+        assert_eq!(metrics("/Identity-H", w, cid), (width, [0.0; 2]), "{cid}");
+    }
+    // The later of two, and the last CID.
+    assert_eq!(metrics("/Identity-H", w, 7).0, 0.625);
+    assert_eq!(metrics("/Identity-H", w, 65535).0, 0.001);
+    assert_eq!(metrics("/Identity-H", "", 7).0, 1.0);
+
+    assert_eq!(metrics("/Identity-V", "", 7), (-1.0, [0.5, 0.88]));
+    assert_eq!(metrics("/Identity-V", w, 1), (-1.0, [0.0625, 0.88]));
+    let w2 = "/W [7 [500]] /DW2 [750 -500] /W2 [1 [-250 125 625 -125 0 1] 5 6 -1000 250 500]";
+    let cases = [
+        (7, (-0.5, [0.25, 0.75])),
+        (1, (-0.25, [0.125, 0.625])),
+        (2, (-0.125, [0.0, 0.001])),
+        (6, (-1.0, [0.25, 0.5])),
+    ];
+    for (cid, want) in cases {
+        assert_eq!(metrics("/Identity-V", w2, cid), want, "{cid}");
+    }
+}
+
+#[test]
+fn composite_fonts_place_the_glyphs() {
+    let at = |x: i64, y: i64| [x, y, 10, 10];
+    let small = |x: i64, y: i64| [x, y, 5, 10];
+    let w = "/DW 700 /W [7 [600] 9 10 800]";
+    let across = [
+        ("<00070007> Tj", vec![at(10, 20), at(22, 20)]),
+        ("<00090007> Tj", vec![small(10, 20), at(26, 20)]),
+        ("[<0007> -500 <0007>] TJ", vec![at(10, 20), at(32, 20)]),
+        ("2 Tc <00070007> Tj", vec![at(10, 20), at(24, 20)]),
+        // A code of two bytes is no word space.
+        ("5 Tw <00200007> Tj", vec![at(10, 20), at(24, 20)]),
+        ("50 Tz <00070007> Tj", vec![small(10, 20), small(16, 20)]),
+        ("3 Tr <0007> Tj 0 Tr <0007> Tj", vec![at(22, 20)]),
+        ("3 Tr <00010002> Tj", Vec::new()),
+        ("<> Tj", Vec::new()),
+    ];
+    for (show, boxes) in across {
+        let content = format!("BT /F 20 Tf 10 20 Td {show} ET");
+        assert_boxes(&cid_cff("/Identity-H", w), &content, &boxes);
+    }
+    let font = and_stream(cid_cff("8 0 R", w), "", CMAP);
+    let content = "BT /F 20 Tf 10 20 Td 5 Tw <2041> Tj ET";
+    assert_boxes(&font, content, &[at(10, 20), small(27, 20)]);
+    let map = [0, 0, 0, 1, 0, 0, 0, 2];
+    let cid = "/DW 600 /CIDToGIDMap 8 0 R";
+    let font = and_stream(cid_truetype("/Identity-H", cid), "", &map);
+    let content = "BT /F 20 Tf 10 20 Td <00010003> Tj ET";
+    assert_boxes(&font, content, &[at(10, 20), small(22, 20)]);
+
+    let w2 = "/W [7 [600]] /DW2 [900 -800] /W2 [9 [-700 100 500]]";
+    let down = [
+        ("<00070007> Tj", vec![at(44, 72), at(44, 56)]),
+        ("<00090007> Tj", vec![small(48, 80), at(44, 58)]),
+        ("[<0007> 500 <0007>] TJ", vec![at(44, 72), at(44, 46)]),
+        ("2 Tc <00070007> Tj", vec![at(44, 72), at(44, 58)]),
+        ("4 Ts <0007> Tj", vec![at(44, 76)]),
+        // It narrows the glyphs, and leaves the way down.
+        ("50 Tz <00070007> Tj", vec![small(47, 72), small(47, 56)]),
+        ("3 Tr <0007> Tj 0 Tr <0007> Tj", vec![at(44, 56)]),
+    ];
+    let cmap = String::from_utf8_lossy(CMAP).replace("/WMode 0", "/WMode 1");
+    let cmap = cmap.replace("<80FF> 27", "<80FF> 0");
+    let by_cmap = and_stream(cid_cff("8 0 R", w2), "/WMode 1", cmap.as_bytes());
+    for (show, boxes) in down {
+        let content = format!("BT /F 20 Tf 50 90 Td {show} ET");
+        assert_boxes(&cid_cff("/Identity-V", w2), &content, &boxes);
+        let content = content.replace("<00", "<80").replace("0007>", "8007>");
+        assert_boxes(&by_cmap, &content, &boxes);
+    }
+}
+
+#[test]
+fn composite_fonts_that_cannot_be_read_are_refused() {
+    let widths = |w: &str| cid_cff("/Identity-V", w);
+    let cmap = |dict: &str, data: &[u8]| and_stream(cid_cff("8 0 R", ""), dict, data);
+    let fonts = |fonts: &str| {
+        let font = format!("<< /Subtype /Type0 /DescendantFonts {fonts} /Encoding /Identity-H >>");
+        vec![font.into_bytes()]
+    };
+    let keyed = || cff::tests::cid_font(&[7], ["", ""]);
+    let glyphs = ttf::truetype(&[ttf::rect(500)], &[]);
+    let kinds = |cid: &str, key: &str, file: &str, data: &[u8]| {
+        composite("/Identity-H", &format!("/Subtype /{cid}"), key, file, data)
+    };
+    let (type0, type2, open) = ("CIDFontType0", "CIDFontType2", "/Subtype /OpenType");
+    let cases = [
+        (fonts("null"), "font"),
+        (fonts("[]"), "font"),
+        (fonts("[<< >> << >>]"), "font"),
+        (fonts("[7]"), "font"),
+        (fonts("[<< /Subtype /Type1 >>]"), "font-type"),
+        (fonts("[<< /Subtype /CIDFontType0 >>]"), "font-substitute"),
+        (fonts("[<< /Subtype /CIDFontType2 >>]"), "font-substitute"),
+        // The predefined CMaps are not here.
+        (cid_cff("/UniJIS-UTF16-H", ""), "font-cmap"),
+        (cid_cff("null", ""), "font-cmap"),
+        (cid_cff("7", ""), "font-cmap"),
+        (cmap("/UseCMap /Identity-H", CMAP), "font-cmap"),
+        (cmap("/WMode 1", CMAP), "font-cmap"),
+        (cmap("", b"/Identity-H usecmap"), "font-cmap"),
+        (cmap("", b"1 begincidchar <20> 7"), "font-cmap"),
+        (widths("/W 5"), "font-widths"),
+        (widths("/W [7]"), "font-widths"),
+        (widths("/W [7 8]"), "font-widths"),
+        (widths("/W [7 6 500]"), "font-widths"),
+        (widths("/W [7 [1] 2]"), "font-widths"),
+        (widths("/W [70000 [1]]"), "font-widths"),
+        (widths("/W [-1 [1]]"), "font-widths"),
+        (widths("/W [7 /A 1]"), "font-widths"),
+        (widths("/W [7 [/A]]"), "object"),
+        (widths("/DW /A"), "object"),
+        (widths("/W2 [7 [1 2]]"), "font-widths"),
+        (widths("/W2 [7 8 1 2]"), "font-widths"),
+        (widths("/DW2 5"), "font-widths"),
+        (widths("/DW2 [1]"), "font-widths"),
+        (
+            cid_truetype("/Identity-H", "/CIDToGIDMap /X"),
+            "cid-to-gid-map",
+        ),
+        (cid_opentype(2000, keyed()), "font-program"),
+        (kinds(type0, "FontFile2", "", &glyphs), "font-program"),
+        (kinds(type0, "FontFile3", open, &glyphs), "font-program"),
+        (
+            kinds(type0, "FontFile3", "/Subtype /Type1C", &keyed()),
+            "font-program",
+        ),
+        (
+            kinds(type2, "FontFile3", "/Subtype /CIDFontType0C", &keyed()),
+            "font-program",
+        ),
+        (kinds(type2, "FontFile2", "", &keyed()), "font-program"),
+    ];
+    for (objs, what) in cases {
+        let dict = String::from_utf8_lossy(&objs[0]).into_owned();
+        assert_eq!(load(&objs).err(), Some(what), "{dict}");
+    }
+    // What the font has no use for is not looked at.
+    let unused = "/W2 5 /DW2 5 /CIDToGIDMap /X";
+    assert!(load(&cid_cff("/Identity-H", unused)).is_ok());
+
+    let shows = [
+        (cid_cff("/Identity-H", ""), "<0001> Tj"),
+        (cid_cff("/Identity-H", ""), "<0000> Tj"),
+        (cid_cff("/Identity-H", ""), "<000700> Tj"),
+        (cid_truetype("/Identity-H", ""), "<0009> Tj"),
+        (cmap("", CMAP), "<7F> Tj"),
+        (cmap("", CMAP), "<80> Tj"),
+        (cmap("", CMAP), "<9000> Tj"),
+    ];
+    for (font, show) in shows {
+        let content = |mode| format!("BT /F 20 Tf 10 20 Td {mode} Tr {show} ET");
+        let got = try_flat(PAGE, &content(0), &font);
+        assert_eq!(got, refused("glyph"), "{show}");
+        let got = try_flat(PAGE, &content(3), &font);
+        assert!(got.is_ok(), "{show}: {got:?}");
+    }
+}
+
+#[test]
+fn a_glyph_that_is_a_bomb_refuses_only_the_page_that_shows_it() {
+    let font = cid_type0("/Identity-H", "", &cff::tests::cid_bomb_font());
+    assert_boxes(&font, "BT /F 20 Tf 10 20 Td <0007> Tj ET", &[]);
+    let got = try_flat(PAGE, "BT /F 20 Tf 10 20 Td <0008> Tj ET", &font);
+    assert_eq!(got, refused("glyph"));
+}
+
+#[test]
+fn invisible_text_in_a_composite_font_never_refuses_the_page() {
+    let bare = |dict: &str| vec![format!("<< /Subtype /Type0 {dict} >>").into_bytes()];
+    let no_program = "/Encoding /Identity-H /DescendantFonts [<< /Subtype /CIDFontType2 >>]";
+    let predefined = "/Encoding /GBK-EUC-H /DescendantFonts [<< /Subtype /CIDFontType0 >>]";
+    // The font, whether the text after it has a position, and why it is refused when visible.
+    let cases = [
+        (bare(no_program), true, "font-substitute"),
+        (cid_type0("/Identity-H", "", b"%!"), true, "font-program"),
+        (bare(predefined), false, "font-cmap"),
+        (cid_cff("/Identity-H", "/W 5"), false, "font-widths"),
+        (bare(""), false, "font"),
+    ];
+    for (mut objs, known, what) in cases {
+        let page = format!(
+            "/Resources << /Font << /F 5 0 R /H {} 0 R >> >>",
+            5 + objs.len()
+        );
+        objs.push(b"<< /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
+        let hidden = "BT /F 20 Tf 10 20 Td 3 Tr <00070007> Tj [5 <0007> 5] TJ";
+        let f = try_flat(&page, &format!("{hidden} ET"), &objs).unwrap();
+        assert_ink(&f, what, |_, _| false);
+        let visible = "/H 20 Tf 0 Tr (A) Tj ET";
+        let got = try_flat(&page, &format!("{hidden} {visible}"), &objs);
+        if known {
+            assert!(got.is_ok(), "{what}: {got:?}");
+        } else {
+            assert_eq!(got, refused("text-position"), "{what}");
+        }
+        let got = try_flat(&page, &format!("{hidden} 1 1 Td {visible}"), &objs);
+        assert!(got.is_ok(), "{what}: {got:?}");
+        let got = try_flat(&page, "BT /F 20 Tf <0007> Tj ET", &objs);
+        assert_eq!(got, refused(what));
+    }
+}
+
+#[test]
+fn a_composite_font_that_is_cut_off_is_drawn_or_refused() {
+    let content = "BT /F 20 Tf 10 20 Td <20> Tj ET";
+    let cmap = String::from_utf8_lossy(CMAP);
+    let fonts = [
+        (cid_cff("8 0 R", ""), cmap.to_string()),
+        (cid_truetype("8 0 R", ""), cmap.replace("<20> 7", "<20> 1")),
+    ];
+    for (objs, cmap) in fonts {
+        let whole = and_stream(objs, "", cmap.as_bytes());
+        let got = try_flat(PAGE, content, &whole);
+        assert!(got.is_ok(), "{got:?}");
+        // The program, and the CMap. A stream is as long as before, for `/Length`.
+        for i in [2, 3] {
+            let start = whole[i].windows(7).position(|w| w == b"stream\n");
+            let end = whole[i].len() - b"\nendstream".len();
+            for len in (start.unwrap() + 7..end).step_by(7) {
+                let mut objs = whole.clone();
+                objs[i][len..end].fill(0);
+                let got = try_flat(PAGE, content, &objs);
+                let refused = matches!(got, Err(Error::Unrenderable { .. }));
+                assert!(got.is_ok() || refused, "{i} {len}: {got:?}");
+            }
         }
     }
 }

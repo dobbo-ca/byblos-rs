@@ -1,15 +1,19 @@
-//! Text in simple fonts: Type 1, MMType1 and TrueType (ISO 32000-1 9.6).
+//! Text in simple fonts, Type 1, MMType1 and TrueType (ISO 32000-1 9.6), and in the composite ones
+//! of [`cid`].
 //!
-//! Every code that is shown must have a glyph. It is found by the rules of 9.6.6 from the encoding
-//! of the font and of its program; nothing is guessed, and no glyph stands in for a missing one.
-//! Only a space may be missing. A font without a program is drawn with a bundled face, when its
-//! name or flags pick one, and at its own widths.
+//! Every code that is shown must have a glyph. For a simple font it is found by the rules of 9.6.6
+//! from the encoding of the font and of its program; nothing is guessed, and no glyph stands in
+//! for a missing one. Only a space may be missing. A simple font without a program is drawn with a
+//! bundled face, when its name or flags pick one, and at its own widths.
 //!
 //! A glyph is a path, flattened and filled as any other.
 
+mod cid;
+
 use super::*;
 use crate::render::cff::{
-    NamedCff, cff_builtin_encoding, cff_standard_sid, cff_to_sfnt_encoded, cff_to_sfnt_named,
+    MAX_CHARSTRING_WORK, NamedCff, cff_builtin_encoding, cff_standard_sid, cff_to_sfnt_encoded,
+    cff_to_sfnt_named,
 };
 use crate::render::encodings::WIN_ANSI;
 use crate::render::page::path_points;
@@ -20,6 +24,7 @@ use crate::render::substitute::{
 };
 use crate::render::type1::{T1_STD_NAMES, T1Error, T1Font, T1Sink, parse_type1};
 use crate::text::glyph_to_unicode;
+use cid::{CidGlyphs, Composite};
 use pdf::Bytes;
 use pdf::object::StreamDict;
 use std::cell::OnceCell;
@@ -70,6 +75,16 @@ impl TextState {
             mode: 0,
         }
     }
+
+    /// The move by `d` along the line. In the vertical writing mode it is down, and `Tz` has no
+    /// part in it (ISO 32000-1 9.4.4). `None` when the writing mode is not known.
+    fn step(&self, d: f64) -> Option<(f64, f64)> {
+        match self.font.as_deref().and_then(|f| f.composite.as_ref()) {
+            Some(Err(_)) => None,
+            Some(Ok(font)) if font.is_vertical() => Some((0.0, d)),
+            _ => Some((d * self.scale, 0.0)),
+        }
+    }
 }
 
 /// What lies between `BT` and `ET`.
@@ -92,9 +107,13 @@ impl TextObject {
         self.set(Matrix([1.0, 0.0, 0.0, 1.0, x, y]).mul(&self.line))
     }
 
-    /// Moves the text position by `x` along the line.
-    fn advance(&mut self, x: f64) -> Flow<()> {
-        self.matrix = finite(Matrix([1.0, 0.0, 0.0, 1.0, x, 0.0]).mul(&self.matrix))?;
+    /// Moves the text position by `step`, `None` for one that is not known.
+    fn advance(&mut self, step: Option<(f64, f64)>) -> Flow<()> {
+        let Some((x, y)) = step else {
+            self.lost = true;
+            return Ok(());
+        };
+        self.matrix = finite(Matrix([1.0, 0.0, 0.0, 1.0, x, y]).mul(&self.matrix))?;
         Ok(())
     }
 }
@@ -105,6 +124,9 @@ pub(super) struct Font {
     truetype: bool,
     /// The advance of each code in ems, from `/Widths`.
     widths: Option<Box<[f64; 256]>>,
+    /// What a composite font has besides, or why it cannot be read, which counts only when
+    /// something visible needs it.
+    composite: Option<std::result::Result<Composite, &'static str>>,
     program: OnceCell<std::result::Result<Program, &'static str>>,
     _held: [Held; 2],
 }
@@ -114,17 +136,31 @@ struct Program {
     outlines: Outlines,
     /// The units per em of `outlines`.
     upem: f64,
-    /// The glyph of each code, 0 where it has none. A Type 1 program has no numbers: 1.
+    /// The glyph of each code of a simple font, 0 where it has none. A Type 1 program has no
+    /// numbers: 1.
     ids: [u16; 256],
     /// The codes that mean a space, with or without a glyph.
     blank: [bool; 256],
+    /// The glyphs of a composite font.
+    cids: Option<CidGlyphs>,
     /// The advance of each code in ems, for a bundled face.
     advance: Option<Box<[f64; 256]>>,
     _held: Held,
 }
 
+impl Program {
+    /// The glyph of `code`, 0 when it has none.
+    fn id(&self, code: u16) -> u16 {
+        match &self.cids {
+            Some(glyphs) => glyphs.glyph(code),
+            None => self.ids.get(usize::from(code)).copied().unwrap_or(0),
+        }
+    }
+}
+
 enum Outlines {
-    /// The program in an sfnt, and the work of each glyph.
+    /// The program in an sfnt, and the work of each glyph. One over [`MAX_CHARSTRING_WORK`] is
+    /// not drawn.
     Cff(sfnt::Font, Vec<i64>),
     TrueType(TrueType),
     Type1(Box<T1Font>),
@@ -204,6 +240,21 @@ fn is_standard_latin(name: &[u8]) -> bool {
             | b"Times-Italic"
             | b"Times-BoldItalic"
     )
+}
+
+/// The first code of `s` in a simple font, whether `Tw` widens it, and what follows.
+fn next_byte(s: &[u8]) -> Option<(u16, bool, &[u8])> {
+    let (code, after) = s.split_first()?;
+    Some((u16::from(*code), *code == b' ', after))
+}
+
+/// Takes a refusal out of `r`, to be raised when something visible needs what was refused.
+fn defer<T>(r: Flow<T>) -> Flow<std::result::Result<T, &'static str>> {
+    match r {
+        Ok(v) => Ok(Ok(v)),
+        Err(Stop::Refuse(what)) => Ok(Err(what)),
+        Err(e) => Err(e),
+    }
 }
 
 /// Exactly one string operand.
@@ -322,7 +373,7 @@ impl Raster<'_> {
                 }
                 for item in items {
                     if is_number(item) {
-                        text.advance(-item.num / 1000.0 * gs.text.size * gs.text.scale)?;
+                        text.advance(gs.text.step(-item.num / 1000.0 * gs.text.size))?;
                     } else {
                         self.show(string(std::slice::from_ref(item))?, text, gs)?;
                     }
@@ -333,7 +384,7 @@ impl Raster<'_> {
         }
     }
 
-    /// Shows the string `s`, one byte to a code.
+    /// Shows the string `s`.
     fn show(&mut self, s: &[u8], text: &mut TextObject, gs: &State) -> Flow<()> {
         let state = &gs.text;
         let Some(font) = &state.font else {
@@ -345,8 +396,27 @@ impl Raster<'_> {
             3 => false,
             _ => return refuse("text-mode"),
         };
-        for &code in s {
-            self.meter.charge(1)?;
+        let work = match font.composite {
+            Some(Ok(ref font)) => font.code_work(),
+            _ => 1,
+        };
+        let mut rest = s;
+        while !rest.is_empty() {
+            self.meter.charge(work)?;
+            let next = match font.composite {
+                None => next_byte(rest),
+                Some(Ok(ref font)) => font.next_code(rest),
+                Some(Err(what)) if visible => return refuse(what),
+                Some(Err(_)) => None,
+            };
+            let Some((code, spaced, after)) = next else {
+                if visible {
+                    return refuse("glyph");
+                }
+                text.lost = true;
+                return Ok(());
+            };
+            rest = after;
             if visible {
                 if text.lost {
                     return refuse("text-position");
@@ -360,18 +430,20 @@ impl Raster<'_> {
                 text.lost = true;
                 return Ok(());
             };
-            let word_space = if code == b' ' { state.word_space } else { 0.0 };
+            let word_space = if spaced { state.word_space } else { 0.0 };
             let width = width * state.size + state.char_space + word_space;
-            text.advance(width * state.scale)?;
+            text.advance(state.step(width))?;
         }
         Ok(())
     }
 
     /// The advance of `code` in ems, `None` when it is not known.
-    fn advance(&mut self, font: &Font, code: u8) -> Flow<Option<f64>> {
-        let code = usize::from(code);
+    fn advance(&mut self, font: &Font, code: u16) -> Flow<Option<f64>> {
+        if let Some(Ok(font)) = &font.composite {
+            return Ok(Some(font.advance(code)));
+        }
         if let Some(widths) = &font.widths {
-            return Ok(Some(widths[code]));
+            return Ok(widths.get(usize::from(code)).copied());
         }
         let program = match self.program(font) {
             Ok(p) => p,
@@ -379,16 +451,16 @@ impl Raster<'_> {
             Err(e) => return Err(e),
         };
         // Only the standard fonts may leave out /Widths, so an embedded program is not asked.
-        let advance = program.advance.as_ref().filter(|_| program.ids[code] != 0);
-        Ok(advance.map(|a| a[code]))
+        let advance = program.advance.as_ref().filter(|_| program.id(code) != 0);
+        Ok(advance.and_then(|a| a.get(usize::from(code)).copied()))
     }
 
     /// Paints the glyph of `code` at the text matrix `matrix`.
-    fn glyph(&mut self, font: &Font, code: u8, matrix: &Matrix, gs: &State) -> Flow<()> {
+    fn glyph(&mut self, font: &Font, code: u16, matrix: &Matrix, gs: &State) -> Flow<()> {
         let program = self.program(font)?;
-        let id = program.ids[usize::from(code)];
+        let id = program.id(code);
         if id == 0 {
-            if program.blank[usize::from(code)] {
+            if program.blank.get(usize::from(code)) == Some(&true) {
                 // Not visible: a space.
                 return Ok(());
             }
@@ -397,9 +469,16 @@ impl Raster<'_> {
         let state = &gs.text;
         let y = state.size / program.upem;
         let x = y * state.scale;
+        // The glyphs of a vertical font hang from another point than their own origin.
+        let [across, along] = match &font.composite {
+            Some(Ok(font)) => font.origin(code).map(|v| v * state.size),
+            _ => [0.0; 2],
+        };
+        let across = across * state.scale;
         // From glyph space, `up` the sign of its y axis and `origin` the x of its text position.
         let place = |up: f64, origin: f64| {
-            let glyph = Matrix([x, 0.0, 0.0, up * y, -origin * x, state.rise]);
+            let (dx, dy) = (-origin * x - across, state.rise - along);
+            let glyph = Matrix([x, 0.0, 0.0, up * y, dx, dy]);
             glyph.mul(matrix).mul(&gs.ctm)
         };
         let [a, b, c, d, ..] = place(1.0, 0.0).0;
@@ -412,6 +491,9 @@ impl Raster<'_> {
         let mut path = match &program.outlines {
             Outlines::Cff(cff, work) => {
                 let work = work.get(usize::from(id)).copied().unwrap_or(0);
+                if work > MAX_CHARSTRING_WORK {
+                    return refuse("glyph");
+                }
                 let _held = self.outline(work)?;
                 let mut buffer = Buffer::new(&self.lim);
                 let ppem = Int26_6(cff.units_per_em());
@@ -430,7 +512,8 @@ impl Raster<'_> {
                 self.trace(segments, place(1.0, f64::from(origin)))?
             }
             Outlines::Type1(program) => {
-                let Some(charstring) = program.glyph(code) else {
+                let charstring = u8::try_from(code).ok().and_then(|c| program.glyph(c));
+                let Some(charstring) = charstring else {
                     return refuse("glyph");
                 };
                 let mut work = 0;
@@ -493,13 +576,20 @@ impl Raster<'_> {
         let (Object::Dict(dict), held) = self.resolve(raw)? else {
             return refuse("font");
         };
-        let truetype = match self.d.strict_name(&dict, b"Subtype")?.as_deref() {
-            Some(b"Type1" | b"MMType1") => false,
-            Some(b"TrueType") => true,
+        let subtype = self.d.strict_name(&dict, b"Subtype")?;
+        let (truetype, composite) = match subtype.as_deref() {
+            Some(b"Type1" | b"MMType1") => (false, None),
+            Some(b"TrueType") => (true, None),
+            Some(b"Type0") => (false, Some(defer(self.composite(&dict))?)),
             _ => return refuse("font-type"),
         };
+        let widths = match composite {
+            None => self.widths(&dict)?,
+            Some(_) => None,
+        };
         let font = Rc::new(Font {
-            widths: self.widths(&dict)?,
+            widths,
+            composite,
             dict,
             truetype,
             program: OnceCell::new(),
@@ -606,34 +696,40 @@ impl Raster<'_> {
         let program = match font.program.get() {
             Some(program) => program,
             None => {
-                let loaded = match self.load(font) {
-                    Ok(program) => Ok(program),
-                    Err(Stop::Refuse(what)) => Err(what),
-                    Err(e) => return Err(e),
-                };
+                let loaded = defer(self.load(font))?;
                 font.program.get_or_init(|| loaded)
             }
         };
         program.as_ref().map_err(|&what| Stop::Refuse(what))
     }
 
-    fn load(&mut self, font: &Font) -> Flow<Program> {
-        let encoding = self.encoding(&font.dict)?;
-        let (descriptor, _held) = self.descriptor(&font.dict)?;
-        let flags = self.d.strict_int(&descriptor, b"Flags")?.unwrap_or(0);
+    /// The program in the font descriptor `descriptor`, and its key.
+    fn font_file(&mut self, descriptor: &Dict) -> Flow<Option<(&'static [u8], StreamDict, Held)>> {
         let mut found = None;
         for key in [&b"FontFile"[..], b"FontFile2", b"FontFile3"] {
-            let Some((file, held)) = self.entry(&descriptor, key)? else {
+            let Some((file, held)) = self.entry(descriptor, key)? else {
                 continue;
             };
             let Object::Stream(file) = file else {
                 return refuse("font-program");
             };
-            if found.replace((key, file, held)).is_some() {
+            if found.replace((key, *file, held)).is_some() {
                 return refuse("font-program");
             }
         }
-        let Some((key, mut file, _file_held)) = found else {
+        Ok(found)
+    }
+
+    fn load(&mut self, font: &Font) -> Flow<Program> {
+        match font.composite {
+            Some(Ok(ref font)) => return self.load_cid(font),
+            Some(Err(what)) => return refuse(what),
+            None => {}
+        }
+        let encoding = self.encoding(&font.dict)?;
+        let (descriptor, _held) = self.descriptor(&font.dict)?;
+        let flags = self.d.strict_int(&descriptor, b"Flags")?.unwrap_or(0);
+        let Some((key, mut file, _file_held)) = self.font_file(&descriptor)? else {
             return self.substitute(font, &encoding, flags);
         };
         // A program of another kind than the font says is refused, not replaced.
@@ -707,6 +803,7 @@ impl Raster<'_> {
             blank: std::array::from_fn(|code| is_space(&program.enc[code])),
             outlines: Outlines::Type1(Box::new(program)),
             advance: None,
+            cids: None,
             _held: held,
         })
     }
@@ -759,12 +856,14 @@ impl Raster<'_> {
             upem: f64::from(upem),
             ids: cff.code2gid,
             blank,
+            cids: None,
             advance: None,
             _held: held,
         })
     }
 
-    fn truetype(&mut self, data: &[u8], encoding: &Encoding, flags: i64) -> Flow<Program> {
+    /// The TrueType program `data`, and its charge.
+    fn sfnt(&mut self, data: &[u8]) -> Flow<(TrueType, Held)> {
         let len = data.len() as u64;
         let mut held = self.mem.charge(8 * len + FONT_BYTES)?;
         self.meter.charge(data.len() as i64)?;
@@ -774,6 +873,13 @@ impl Raster<'_> {
         let Some(program) = TrueType::parse(copy) else {
             return refuse("font-program");
         };
+        // The copy, and four bytes for each entry of two in `loca`.
+        held.shrink_to(3 * len + FONT_BYTES);
+        Ok((program, held))
+    }
+
+    fn truetype(&mut self, data: &[u8], encoding: &Encoding, flags: i64) -> Flow<Program> {
+        let (program, held) = self.sfnt(data)?;
         let symbolic = flags & FLAG_SYMBOLIC != 0 || !encoding.present;
         let symbolic = symbolic && flags & FLAG_NONSYMBOLIC == 0;
         let mut base = NO_NAMES;
@@ -791,13 +897,12 @@ impl Raster<'_> {
         }
         self.meter.charge(program.encoding_work())?;
         let ids = program.glyph_ids(&names, symbolic);
-        // The copy, and four bytes for each entry of two in `loca`.
-        held.shrink_to(3 * len + FONT_BYTES);
         Ok(Program {
             upem: f64::from(program.units_per_em()),
             outlines: Outlines::TrueType(program),
             ids,
             blank: names.map(is_space),
+            cids: None,
             advance: None,
             _held: held,
         })
