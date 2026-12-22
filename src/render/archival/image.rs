@@ -10,11 +10,11 @@
 //! An image is decoded each time it is drawn. `Limits::max_raster_work` bounds the repeats.
 
 use super::*;
+use crate::dct;
 use crate::extract::decode_dct;
 use crate::image::Image;
-use crate::render::page::Subpath;
-use crate::dct;
 use crate::jbig2::segment_decode;
+use crate::render::page::Subpath;
 use pdf::Bytes;
 use pdf::filter::gojpeg::{self, GoImage};
 use pdf::filter::{
