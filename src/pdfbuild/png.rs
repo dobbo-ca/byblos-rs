@@ -1,4 +1,4 @@
-//! Port of byblos `internal/pdfbuild/png.go`: the PNG transcode (kleio in-process pipeline
+//! Port of byblos `internal/pdfbuild/png.go`: the PNG transcode (in-process pipeline
 //! spec, row 9). A PNG that `embed_png` cannot carry verbatim (alpha, tRNS, Adam7, 16-bit)
 //! becomes Flate colour plus a Flate `/SMask`, a row at a time. The file is read once, front to
 //! back; only a few rows are held, plus (for Adam7) the even rows the first six passes fill,
