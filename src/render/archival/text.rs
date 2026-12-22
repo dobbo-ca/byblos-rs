@@ -652,6 +652,8 @@ impl Raster<'_> {
         let inner = State {
             ctm,
             glyph: true,
+            // With text knockout a glyph knocks out those below it, so all that it paints is opaque.
+            knockout: gs.knockout || gs.text_knockout,
             // Text in it names its own font, or is refused.
             text: TextState {
                 unsettled: spaced || state.scale != 1.0 || state.mode != 0,

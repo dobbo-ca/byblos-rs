@@ -167,6 +167,21 @@ fn looking_for_the_categories_of_a_usage_is_work() {
 }
 
 #[test]
+fn a_category_of_an_empty_usage_is_work() {
+    let categories = "/Z ".repeat(3000);
+    let groups = "5 0 R ".repeat(3000);
+    let config = format!("/AS [<< /Event /View /Category [{categories}] /OCGs [{groups}] >>]");
+    let group = "<< /Type /OCG /Name (x) /Usage << >> >>";
+    let groups = [group.into(), GROUP.into()];
+    let data = document(&properties(&config), "", HALVES, &groups);
+    let lim = Limits {
+        max_raster_work: 5_000_000,
+        ..Limits::default()
+    };
+    assert_eq!(flatten_with(data, 72.0, &lim), refused("raster-work"));
+}
+
+#[test]
 fn a_usage_that_changes_a_group_is_not_settled() {
     let auto = |event: &str, categories: &str| {
         format!("/AS [<< /Event /{event} /Category [{categories}] /OCGs [5 0 R 6 0 R] >>]")
@@ -385,4 +400,13 @@ fn xobjects_and_annotations_can_be_in_a_layer() {
             Some(what) => assert_eq!(got, refused(what)),
         }
     }
+}
+
+#[test]
+fn a_hidden_image_with_alternates_is_refused() {
+    let image = "/Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray \
+                 /OC 6 0 R /Alternates [<< /Image 8 0 R >>]";
+    let x = stream_obj(image, &[0]);
+    let got = try_layers("200 0 0 100 0 0 cm /X Do", GROUP, x);
+    assert_eq!(got, refused("optional-content"));
 }

@@ -306,6 +306,8 @@ impl Raster<'_> {
             let Object::Name(category) = category else {
                 return refuse(WHAT);
             };
+            // A category is work also when the usage has no key to search.
+            self.meter.charge(1)?;
             self.meter.search(&usage)?;
             let Some((entry, _entry_held)) = self.entry(&usage, category)? else {
                 continue;

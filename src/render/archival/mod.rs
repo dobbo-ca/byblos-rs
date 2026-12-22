@@ -1096,6 +1096,10 @@ impl Raster<'_> {
         };
         // Not visible: its layer is off.
         if !self.in_view(&sd.dict)? {
+            // A viewer shows the first alternate that is in view instead (8.9.5.4).
+            if is_image && sd.dict.find(b"Alternates").is_some_and(|o| !o.is_null()) {
+                return refuse("optional-content");
+            }
             return Ok(());
         }
         if is_image {

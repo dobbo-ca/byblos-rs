@@ -260,3 +260,9 @@ fn each_glyph_is_work_but_no_form() {
     };
     assert_eq!(run(work), refused("raster-work"));
 }
+
+#[test]
+fn a_glyph_that_paints_with_transparency_cannot_knock_out() {
+    let got = try_show("-6 Tc (CC) Tj", "60 0 d0 /H gs 0 0 50 50 re f");
+    assert_eq!(got, refused("knockout-group"));
+}
