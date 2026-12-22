@@ -425,7 +425,10 @@ mod tests {
         let mut res = String::new();
         let mut content = String::new();
         for (i, name) in FONTS.iter().enumerate() {
-            let _ = write!(res, "/F{i} << /Type /Font /Subtype /Type1 /BaseFont /{name} >> ");
+            let _ = write!(
+                res,
+                "/F{i} << /Type /Font /Subtype /Type1 /BaseFont /{name} >> "
+            );
             let y = 292 - 21 * i;
             let _ = writeln!(content, "BT /F{i} 16 Tf 8 {y} Td <{TEXT}> Tj ET");
         }

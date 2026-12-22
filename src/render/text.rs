@@ -13,7 +13,9 @@ use super::glyf::parse_glyf_index;
 use super::page::{Budget, GState, Path, Point, Renderer, path_points};
 use super::sfnt::fixed::{Int26_6, Point26_6};
 use super::sfnt::{self, GlyphIndex, SegmentOp};
-use super::substitute::{substitute_face, substitute_glyphs, substitute_program, substitute_widths};
+use super::substitute::{
+    substitute_face, substitute_glyphs, substitute_program, substitute_widths,
+};
 use super::type1::{T1Error, T1Font, T1Sink, parse_type1};
 use crate::content::Matrix;
 use crate::error::Result;
@@ -84,7 +86,6 @@ pub(super) struct Substitute {
 
 /// A substitute face's glyph names and overriding advances, by code.
 type SubTables = (&'static [(u8, &'static str)], &'static [(u8, f64)]);
-
 
 /// `textFont`: one `Tf` resolution, the parsed program plus the PDF-side widths.
 pub(super) struct TextFont {

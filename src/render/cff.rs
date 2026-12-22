@@ -1021,11 +1021,7 @@ pub struct NamedCff {
 /// [`cff_to_sfnt`] for a substitute face: `names` gives the glyph name of each code, `widths`
 /// the codes whose advance replaces the charstring's (thousandths of an em), and the
 /// work gate walks those glyphs. `None` as there, and for a CID-keyed program.
-pub fn cff_to_sfnt_named(
-    p: &[u8],
-    names: &[(u8, &str)],
-    widths: &[(u8, f64)],
-) -> Option<NamedCff> {
+pub fn cff_to_sfnt_named(p: &[u8], names: &[(u8, &str)], widths: &[(u8, f64)]) -> Option<NamedCff> {
     let mut c = parse_cff(p)?;
     if c.cid2gid.is_some() {
         return None;
