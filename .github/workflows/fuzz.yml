@@ -26,7 +26,7 @@ jobs:
       matrix:
         arch: [x64, arm64]
         # `only` (dispatch input) narrows the matrix to one target, for a re-run after a fix.
-        target: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["content_lexer","content_walk","jbig2_decode","jbig2_decode_globals","jbig2_roundtrip","embed_png","embed_jpeg","embed_jp2","transcode_png","build_pdf","image_decode","xmp","provenance_json","pixels","dct_parse","sfnt","cff","type1","inspect","extract","open_document","render","optimize","go_sort","stamp","replace_images","build_from_pages","provenance","tounicode"]') }}
+        target: ${{ fromJSON(inputs.only && format('["{0}"]', inputs.only) || '["content_lexer","content_walk","jbig2_decode","jbig2_decode_globals","jbig2_roundtrip","embed_png","embed_jpeg","embed_jp2","transcode_png","build_pdf","image_decode","xmp","provenance_json","pixels","dct_parse","sfnt","cff","type1","inspect","extract","open_document","render","optimize","go_sort","stamp","replace_images","build_from_pages","provenance","tounicode","flatten"]') }}
     timeout-minutes: 60
     env:
       MAX_TOTAL_TIME: ${{ inputs.max_total_time || '600' }}

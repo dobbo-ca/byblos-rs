@@ -146,7 +146,7 @@ pub fn page<'a>(
 /// `fw` and `fh` are the exact unrotated device extents, not the ceiled canvas dimensions:
 /// the canvas is rounded up on both axes, and poppler leaves that slack on the far edge of each
 /// axis before the turn.
-fn display_turn(rot: i64, fw: f64, fh: f64) -> Matrix {
+pub(super) fn display_turn(rot: i64, fw: f64, fh: f64) -> Matrix {
     match rot {
         90 => Matrix([0.0, 1.0, -1.0, 0.0, fh, 0.0]),
         180 => Matrix([-1.0, 0.0, 0.0, -1.0, fw, fh]),
@@ -257,14 +257,14 @@ fn clamp01(v: f64) -> f64 {
 }
 
 /// `grayColor`: the last operand as a gray level.
-fn gray_color(nums: &[f64]) -> [u8; 4] {
+pub(super) fn gray_color(nums: &[f64]) -> [u8; 4] {
     let g = nums.last().map_or(0.0, |&v| clamp01(v));
     let c = (g * 255.0).round() as u8;
     [c, c, c, 255]
 }
 
 /// `rgbColor`: the last three operands.
-fn rgb_color(nums: &[f64]) -> [u8; 4] {
+pub(super) fn rgb_color(nums: &[f64]) -> [u8; 4] {
     let v = match nums {
         [.., r, g, b] => [clamp01(*r), clamp01(*g), clamp01(*b)],
         _ => [0.0; 3],
@@ -279,7 +279,7 @@ fn rgb_color(nums: &[f64]) -> [u8; 4] {
 
 /// `cmykColor`: the naive (1-c)(1-k) conversion, the same shape every viewer uses without an ICC
 /// profile. There is no colour management, so it is wrong under a real CMYK profile.
-fn cmyk_color(nums: &[f64]) -> [u8; 4] {
+pub(super) fn cmyk_color(nums: &[f64]) -> [u8; 4] {
     let v = match nums {
         [.., c, m, y, k] => [clamp01(*c), clamp01(*m), clamp01(*y), clamp01(*k)],
         _ => [0.0; 4],
@@ -351,7 +351,7 @@ pub(super) struct Point {
 /// `re`), which matters for stroking.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Subpath {
-    pts: Vec<Point>,
+    pub(super) pts: Vec<Point>,
     closed: bool,
 }
 
@@ -401,14 +401,14 @@ impl GState {
 /// The per-call budgets: flattened path points held for the current path, and scanline work
 /// spent (one unit per active edge per scanline and one per painted pixel).
 pub(super) struct Budget {
-    points: i64,
+    pub(super) points: i64,
     max_points: i64,
     fill_work: i64,
     max_fill: i64,
 }
 
 impl Budget {
-    fn new(lim: &Limits) -> Budget {
+    pub(super) fn new(lim: &Limits) -> Budget {
         Budget {
             points: 0,
             max_points: lim.path_points(),
@@ -437,7 +437,7 @@ impl Budget {
 pub(super) struct Path {
     pub(super) subs: Vec<Subpath>,
     pub(super) cur: Point,
-    has: bool,
+    pub(super) has: bool,
     open: bool,
 }
 
@@ -1301,7 +1301,7 @@ fn curve_op(bud: &mut Budget, p: &mut Path, op: &[u8], nums: &[f64], m: &Matrix)
     }
 }
 
-fn rect_op(bud: &mut Budget, p: &mut Path, nums: &[f64], m: &Matrix) -> Result<()> {
+pub(super) fn rect_op(bud: &mut Budget, p: &mut Path, nums: &[f64], m: &Matrix) -> Result<()> {
     let [.., x, y, w, h] = nums else {
         return Ok(());
     };

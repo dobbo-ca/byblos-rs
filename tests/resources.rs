@@ -31,6 +31,7 @@ use byblos::extract::extract_page_raster;
 use byblos::image::{Gray, Rgba};
 use byblos::inspect::inspect;
 use byblos::jbig2::{decode_generic, encode_image};
+use byblos::opendoc::open_document;
 use byblos::optimize::{OptimizeOptions, optimize};
 use byblos::quantize::{quantize_indexed, quantize_png};
 use byblos::render_page::render_page;
@@ -327,6 +328,18 @@ fn cases() -> Vec<Case> {
             }),
         });
     }
+
+    // Fills, a clip mask and a form, on a page `flatten_page` draws.
+    let flat = Arc::new(fixture("../fuzz/seeds/flatten/fills.pdf"));
+    v.push(Case {
+        name: "flatten_page",
+        tiny: false,
+        run: Box::new(move |l| {
+            let mut doc = open_document(flat.clone(), l, &never())?;
+            let page = doc.flatten_page(1, 100.0, &never())?;
+            Ok(page.image.pix)
+        }),
+    });
 
     // Image processing on a page-sized raster: the grey copy, two integral images and the
     // output (sauvola), the scaler buffers (downsample), the histogram and the PNG encoder

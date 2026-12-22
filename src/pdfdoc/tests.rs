@@ -74,7 +74,7 @@ fn pdf_of_bytes(bodies: &[Vec<u8>]) -> Vec<u8> {
 }
 
 /// An object body: a dictionary (without its `/Length`) and a stream of `data`.
-fn stream_obj(dict: &str, data: &[u8]) -> Vec<u8> {
+pub(crate) fn stream_obj(dict: &str, data: &[u8]) -> Vec<u8> {
     let mut b = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
     b.extend_from_slice(data);
     b.extend_from_slice(b"\nendstream");
@@ -1506,7 +1506,7 @@ fn text_font_zapf_dingbats_and_a_type1_encoding_without_names() {
 }
 
 /// A one-page document: `page` extends the page dictionary, `extra` are objects 4 and up.
-fn strict_pdf(page: &str, extra: &[Vec<u8>]) -> Vec<u8> {
+pub(crate) fn strict_pdf(page: &str, extra: &[Vec<u8>]) -> Vec<u8> {
     let mut objs = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 100] >>".to_vec(),

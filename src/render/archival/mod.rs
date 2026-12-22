@@ -1,0 +1,833 @@
+//! The page rasteriser for output that replaces the page: it draws all of a page or refuses it.
+//!
+//! [`super::page`] makes thumbnails and skips what it cannot draw. Here an operator, resource or
+//! value that is damaged or not supported is [`Error::Unrenderable`], and nothing is skipped in
+//! silence: an early return without paint is only for what the PDF specification says is not
+//! visible, with a comment that says why.
+//!
+//! Supported so far: path fills, clip paths, DeviceGray, DeviceRGB and DeviceCMYK, and Form
+//! XObjects. Strokes, text, images, shadings, patterns, transparency, annotations and optional
+//! content are refused. There is no colour management: CMYK is converted the naive way.
+//!
+//! The entry point is [`Document::flatten_page`](crate::opendoc::Document::flatten_page).
+
+mod scan;
+
+use super::page::{
+    Budget, Path, Point, cmyk_color, display_turn, gray_color, raster_size, rect_op, rgb_color,
+};
+use crate::content::{BBox, IDENTITY, Kind, Lexer, MAX_NATIVE_DEPTH, Matrix, Token};
+use crate::error::{Error, Result};
+use crate::image::{Rect, Rgba};
+use crate::limits::{Limits, check, check_cancel};
+use crate::pdfdoc::{Dict, Doc, Object};
+use pdf::{Held, Mem};
+use scan::{Clip, scan, snap};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+/// A page drawn by [`Document::flatten_page`](crate::opendoc::Document::flatten_page).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Flat {
+    /// The visible page, upright (`/Rotate` is applied) and opaque.
+    pub image: Rgba,
+    /// What the pixels of `image` need.
+    pub class: Class,
+    /// The size of the upright page in points, `/UserUnit` applied.
+    pub width_pt: f64,
+    pub height_pt: f64,
+}
+
+/// The least colour model that holds every pixel of a [`Flat`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    /// Every pixel is black or white.
+    Bitonal,
+    /// Every pixel is a shade of gray.
+    Gray,
+    Color,
+}
+
+/// The largest device coordinate that is drawn. Past it a pixel is no longer exact.
+const MAX_COORDINATE: f64 = 1e12;
+
+/// How far a line segment may lie from the piece of curve it stands for, in pixels.
+const CURVE_TOL: f64 = 0.2;
+
+/// The halvings of one curve. A piece that is still not flat after them is refused.
+const CURVE_DEPTH: u32 = 32;
+
+/// What one flattened point is charged for: the point, its subpath when it starts one, and the
+/// growth of both vectors.
+const POINT_BYTES: u64 = 96;
+
+/// The caps on the document, not on the page: what is left of them depends on the calls before.
+const DOCUMENT_CAPS: [&str; 4] = [
+    "objects",
+    "parsed-bytes",
+    "file-stream-bytes",
+    "total-decode-bytes",
+];
+
+/// Annotation flags (ISO 32000-1 table 165).
+const HIDDEN: i64 = 2;
+const PRINT: i64 = 4;
+const NO_VIEW: i64 = 32;
+
+/// Why drawing stopped.
+enum Stop {
+    /// The page cannot be drawn: [`Error::Unrenderable`].
+    Refuse(&'static str),
+    /// The call failed, which says nothing about the page.
+    Fail(Error),
+}
+
+type Flow<T> = std::result::Result<T, Stop>;
+
+impl Stop {
+    /// A cap on the page is a refusal by the name of the cap, and damaged input one for `what`.
+    fn of(e: Error, what: &'static str) -> Stop {
+        match e {
+            Error::Limit { name, .. } if !DOCUMENT_CAPS.contains(&name) => Stop::Refuse(name),
+            Error::Limit { .. } | Error::Alloc { .. } => Stop::Fail(e),
+            Error::OutOfMemory | Error::Cancelled => Stop::Fail(e),
+            _ => Stop::Refuse(what),
+        }
+    }
+}
+
+impl<E: Into<Error>> From<E> for Stop {
+    fn from(e: E) -> Stop {
+        Stop::of(e.into(), "object")
+    }
+}
+
+fn refuse<T>(what: &'static str) -> Flow<T> {
+    Err(Stop::Refuse(what))
+}
+
+/// The work of one page against `Limits::max_raster_work`.
+struct Meter<'a> {
+    used: i64,
+    max: i64,
+    cancel: &'a AtomicBool,
+}
+
+impl Meter<'_> {
+    /// `n` more units, charged before the work is done. It also looks at the cancel flag: no loop
+    /// runs longer than a pixel row between two charges.
+    fn charge(&mut self, n: i64) -> Result<()> {
+        check_cancel(self.cancel)?;
+        self.used = self.used.saturating_add(n);
+        check("raster-work", self.used, self.max)
+    }
+}
+
+/// The colour spaces that are drawn.
+#[derive(Clone, Copy, PartialEq)]
+enum Space {
+    Gray,
+    Rgb,
+    Cmyk,
+}
+
+fn device_space(name: &[u8]) -> Option<Space> {
+    match name {
+        b"DeviceGray" => Some(Space::Gray),
+        b"DeviceRGB" => Some(Space::Rgb),
+        b"DeviceCMYK" => Some(Space::Cmyk),
+        _ => None,
+    }
+}
+
+/// A current colour.
+#[derive(Clone, Copy)]
+struct Ink {
+    space: Space,
+    rgba: [u8; 4],
+}
+
+impl Ink {
+    /// The initial colour of `space`, black in all three (ISO 32000-1 8.6.8).
+    fn initial(space: Space) -> Ink {
+        Ink {
+            space,
+            rgba: [0, 0, 0, 255],
+        }
+    }
+
+    /// The colour the operands of a colour operator name in `space`.
+    fn of(space: Space, ops: &[Token<'_>]) -> Flow<Ink> {
+        let rgba = match space {
+            Space::Gray => gray_color(&numbers::<1>(ops)?),
+            Space::Rgb => rgb_color(&numbers::<3>(ops)?),
+            Space::Cmyk => cmyk_color(&numbers::<4>(ops)?),
+        };
+        Ok(Ink { space, rgba })
+    }
+}
+
+/// The graphics state that `q` saves.
+#[derive(Clone)]
+struct State {
+    ctm: Matrix,
+    fill: Ink,
+    /// Read only by the stroke colour operators: every painted stroke is refused.
+    stroke: Ink,
+    /// Overprint for fills.
+    overprint: bool,
+    clip: Clip,
+}
+
+/// Exactly `N` number operands.
+fn numbers<const N: usize>(ops: &[Token<'_>]) -> Flow<[f64; N]> {
+    match <&[Token<'_>; N]>::try_from(ops) {
+        Ok(ops) if ops.iter().all(is_number) => Ok(ops.each_ref().map(|t| t.num)),
+        _ => refuse("operand"),
+    }
+}
+
+/// A number that parsed in full.
+fn is_number(t: &Token<'_>) -> bool {
+    t.kind == Kind::Number && !t.damaged
+}
+
+/// Exactly one name operand.
+fn name<'t>(ops: &'t [Token<'_>]) -> Flow<&'t [u8]> {
+    match ops {
+        [t] if t.kind == Kind::Name => Ok(&t.text),
+        _ => refuse("operand"),
+    }
+}
+
+/// A user space point in device space.
+fn device(m: &Matrix, x: f64, y: f64) -> Flow<Point> {
+    let (x, y) = m.apply(x, y);
+    // Also false for NaN.
+    if x.abs() <= MAX_COORDINATE && y.abs() <= MAX_COORDINATE {
+        Ok(Point { x, y })
+    } else {
+        refuse("coordinate")
+    }
+}
+
+/// `m`, unless it overflowed.
+fn finite(m: Matrix) -> Flow<Matrix> {
+    if m.0.iter().all(|v| v.is_finite()) {
+        Ok(m)
+    } else {
+        refuse("coordinate")
+    }
+}
+
+/// Draws page `page` of `d` at `dpi`; see
+/// [`Document::flatten_page`](crate::opendoc::Document::flatten_page).
+pub(crate) fn flatten(d: &mut Doc, page: usize, dpi: f64, cancel: &AtomicBool) -> Result<Flat> {
+    if !dpi.is_finite() || dpi <= 0.0 {
+        return Err(Error::Malformed(format!(
+            "byblos: flatten_page: {dpi} dpi is not a positive finite number"
+        )));
+    }
+    let pages = d.page_count();
+    if page == 0 || page > pages {
+        return Err(Error::Malformed(format!(
+            "byblos: flatten_page: page {page} out of range 1..{pages}"
+        )));
+    }
+    draw(d, page, dpi, cancel).map_err(|stop| match stop {
+        Stop::Refuse(what) => Error::Unrenderable { page, what },
+        Stop::Fail(e) => e,
+    })
+}
+
+fn draw(d: &mut Doc, page: usize, dpi: f64, cancel: &AtomicBool) -> Flow<Flat> {
+    let lim = *d.limits();
+    let mem = d.ctx.xref.mem().clone();
+    let p = d.strict_page(page, cancel);
+    let p = p.map_err(|e| Stop::of(e, "page"))?;
+    let _content = mem.charge(p.content.len() as u64)?;
+    let annots = d.strict_annots(page, cancel);
+    for a in annots.map_err(|e| Stop::of(e, "annotation"))? {
+        // Not visible: a hidden annotation, and one that is neither viewed nor printed.
+        if a.flags & HIDDEN == 0 && a.flags & (NO_VIEW | PRINT) != NO_VIEW {
+            return refuse("annotation");
+        }
+    }
+
+    // The canvas is the crop box in pixels, rounded up.
+    let b = p.crop_box;
+    let (width, height) = (b.urx - b.llx, b.ury - b.lly);
+    let pixels = |points: f64| snap(points * p.user_unit * dpi / 72.0);
+    let device_box = BBox {
+        llx: 0.0,
+        lly: 0.0,
+        urx: pixels(width),
+        ury: pixels(height),
+    };
+    let size = raster_size(&device_box, 1.0, &lim);
+    let (w, h, fw, fh) = size.map_err(|e| Stop::of(e, "page-box"))?;
+    // A turn that is not a multiple of 90 rounds down to one.
+    let turn = p.rotate / 90 * 90;
+    let on_side = turn == 90 || turn == 270;
+    let (w, h) = if on_side { (h, w) } else { (w, h) };
+    let _canvas = mem.charge((w as u64).saturating_mul(h as u64).saturating_mul(4))?;
+    let mut image = Rgba::new(Rect::new(0, 0, w, h), &lim)?;
+    image.pix.fill(0xff);
+
+    let s = p.user_unit * dpi / 72.0;
+    let ctm = Matrix([s, 0.0, 0.0, -s, -b.llx * s, b.ury * s]).mul(&display_turn(turn, fw, fh));
+    let black = Ink::initial(Space::Gray);
+    let state = State {
+        ctm: finite(ctm)?,
+        fill: black,
+        stroke: black,
+        overprint: false,
+        clip: Clip::new(w, h),
+    };
+    let mut r = Raster {
+        d,
+        lim,
+        path_held: mem.charge(0)?,
+        mem,
+        meter: Meter {
+            used: 0,
+            max: lim.raster_work(),
+            cancel,
+        },
+        points: Budget::new(&lim),
+        image,
+        forms: 0,
+    };
+    // The page's own /Group is not read: with every element opaque and in the Normal blend mode,
+    // a group paints the same as its elements do.
+    r.default_spaces(p.scope)?;
+    r.run(&p.content, state, p.scope, 0)?;
+
+    let class = classify(&r.image, cancel)?;
+    let (width, height) = (width * p.user_unit, height * p.user_unit);
+    let (width_pt, height_pt) = if on_side {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    Ok(Flat {
+        image: r.image,
+        class,
+        width_pt,
+        height_pt,
+    })
+}
+
+fn classify(image: &Rgba, cancel: &AtomicBool) -> Result<Class> {
+    let mut class = Class::Bitonal;
+    for row in image.pix.chunks(image.stride.max(1)) {
+        check_cancel(cancel)?;
+        for p in row.chunks_exact(4) {
+            if p[0] != p[1] || p[1] != p[2] {
+                return Ok(Class::Color);
+            }
+            if p[0] != 0 && p[0] != 255 {
+                class = Class::Gray;
+            }
+        }
+    }
+    Ok(class)
+}
+
+/// The canvas, the document and the budgets of one page.
+struct Raster<'a> {
+    d: &'a mut Doc,
+    lim: Limits,
+    mem: Mem,
+    meter: Meter<'a>,
+    /// The flattened points held, against `Limits::max_path_points`.
+    points: Budget,
+    /// The ledger charge of those points, at their highest so far.
+    path_held: Held,
+    image: Rgba,
+    /// Form XObjects drawn so far.
+    forms: i64,
+}
+
+impl Raster<'_> {
+    /// Draws one content stream: the page's, or a form's.
+    fn run(&mut self, src: &[u8], mut gs: State, scope: i64, depth: i64) -> Flow<()> {
+        // Reading the stream, and the copies of names and strings its tokens hold.
+        self.meter.charge(src.len() as i64)?;
+        let _tokens = self.mem.charge(src.len() as u64)?;
+        let mut lexer = Lexer::new(src);
+        let mut ops: Vec<Token<'_>> = Vec::new();
+        let mut stack: Vec<State> = Vec::new();
+        let mut path = Path::default();
+        // The rule of a `W` or `W*` that the next painting operator applies: true for even-odd.
+        let mut pending_clip: Option<bool> = None;
+        let mut compatibility = 0usize;
+        loop {
+            self.meter.charge(1)?;
+            let next = lexer.next_token();
+            let Some(tok) = next.map_err(|e| Stop::of(e, "content-syntax"))? else {
+                break;
+            };
+            if tok.kind == Kind::InlineImage {
+                return refuse("image");
+            }
+            let literal = matches!(tok.text.as_ref(), b"true" | b"false" | b"null");
+            if tok.kind != Kind::Keyword || literal {
+                check("operands", ops.len() as i64 + 1, self.lim.operands())?;
+                ops.push(tok);
+                continue;
+            }
+
+            let op: &[u8] = &tok.text;
+            match op {
+                // Graphics state.
+                b"q" => {
+                    let [] = numbers(&ops)?;
+                    check("q-depth", stack.len() as i64 + 1, self.lim.gstate_depth())?;
+                    stack.push(gs.clone());
+                }
+                b"Q" => {
+                    let [] = numbers(&ops)?;
+                    // A `Q` without its `q` has no state to restore.
+                    if let Some(saved) = stack.pop() {
+                        gs = saved;
+                    }
+                }
+                b"cm" => gs.ctm = finite(Matrix(numbers(&ops)?).mul(&gs.ctm))?,
+                b"gs" => self.ext_gstate(name(&ops)?, &mut gs, scope)?,
+                // The stroke parameters paint nothing, and every stroke is refused.
+                b"w" | b"J" | b"j" | b"M" => {
+                    let [_] = numbers(&ops)?;
+                }
+                b"d" => match ops.as_slice() {
+                    [open, dash @ .., close, phase]
+                        if open.kind == Kind::ArrayOpen
+                            && close.kind == Kind::ArrayClose
+                            && is_number(phase)
+                            && dash.iter().all(is_number) => {}
+                    _ => return refuse("operand"),
+                },
+                // Hints: there is no colour management, and curves are flattened to 0.2 pixels.
+                b"ri" => {
+                    name(&ops)?;
+                }
+                b"i" => {
+                    let [_] = numbers(&ops)?;
+                }
+
+                // Colour.
+                b"g" => gs.fill = Ink::of(Space::Gray, &ops)?,
+                b"G" => gs.stroke = Ink::of(Space::Gray, &ops)?,
+                b"rg" => gs.fill = Ink::of(Space::Rgb, &ops)?,
+                b"RG" => gs.stroke = Ink::of(Space::Rgb, &ops)?,
+                b"k" => gs.fill = Ink::of(Space::Cmyk, &ops)?,
+                b"K" => gs.stroke = Ink::of(Space::Cmyk, &ops)?,
+                b"cs" => gs.fill = Ink::initial(self.space(name(&ops)?, scope)?),
+                b"CS" => gs.stroke = Ink::initial(self.space(name(&ops)?, scope)?),
+                b"sc" | b"scn" => gs.fill = Ink::of(gs.fill.space, &ops)?,
+                b"SC" | b"SCN" => gs.stroke = Ink::of(gs.stroke.space, &ops)?,
+
+                // Path construction.
+                b"m" => {
+                    let [x, y] = numbers(&ops)?;
+                    path.move_to(&mut self.points, device(&gs.ctm, x, y)?)?;
+                }
+                b"re" => self.rect(&mut path, numbers(&ops)?, &gs.ctm)?,
+                b"l" | b"c" | b"v" | b"y" | b"h" if !path.has => return refuse("path"),
+                b"l" => {
+                    let [x, y] = numbers(&ops)?;
+                    path.line_to(&mut self.points, device(&gs.ctm, x, y)?)?;
+                }
+                b"c" => {
+                    let [x1, y1, x2, y2, x, y] = numbers(&ops)?;
+                    let c1 = device(&gs.ctm, x1, y1)?;
+                    let c2 = device(&gs.ctm, x2, y2)?;
+                    let end = device(&gs.ctm, x, y)?;
+                    let p = [path.cur, c1, c2, end];
+                    self.curve(&mut path, p, CURVE_DEPTH)?;
+                }
+                b"v" => {
+                    let [x2, y2, x, y] = numbers(&ops)?;
+                    let c2 = device(&gs.ctm, x2, y2)?;
+                    let end = device(&gs.ctm, x, y)?;
+                    let p = [path.cur, path.cur, c2, end];
+                    self.curve(&mut path, p, CURVE_DEPTH)?;
+                }
+                b"y" => {
+                    let [x1, y1, x, y] = numbers(&ops)?;
+                    let c1 = device(&gs.ctm, x1, y1)?;
+                    let end = device(&gs.ctm, x, y)?;
+                    let p = [path.cur, c1, end, end];
+                    self.curve(&mut path, p, CURVE_DEPTH)?;
+                }
+                b"h" => {
+                    let [] = numbers(&ops)?;
+                    // A closed single point paints one pixel, a lone `m` none (ISO 32000-1
+                    // 8.5.3.3). The second point tells them apart.
+                    if path.subs.last().is_some_and(|s| s.pts.len() == 1) {
+                        let start = path.cur;
+                        path.line_to(&mut self.points, start)?;
+                    }
+                    path.close();
+                }
+
+                // Clipping and painting.
+                b"W" | b"W*" => {
+                    let [] = numbers(&ops)?;
+                    pending_clip = Some(op == b"W*");
+                }
+                b"f" | b"F" | b"f*" | b"n" => {
+                    let [] = numbers(&ops)?;
+                    if op != b"n" {
+                        self.fill(&path, op == b"f*", &gs)?;
+                    }
+                    // The clip applies after the paint (ISO 32000-1 8.5.4).
+                    if let Some(even_odd) = pending_clip.take() {
+                        // A clip path that encloses nothing would hide the rest of the page.
+                        if path.subs.iter().all(|s| s.pts.len() < 2) {
+                            return refuse("path");
+                        }
+                        let (meter, mem) = (&mut self.meter, &self.mem);
+                        gs.clip = gs.clip.intersect(&path.subs, even_odd, meter, mem)?;
+                    }
+                    path.reset(&mut self.points);
+                }
+                b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*" => return refuse("stroke"),
+                b"sh" => return refuse("shading"),
+                b"Do" => self.form(name(&ops)?, &gs, scope, depth)?,
+
+                // Text.
+                b"BT" | b"ET" | b"Tj" | b"TJ" | b"'" | b"\"" => return refuse("text"),
+                b"Tf" | b"Tr" | b"Tc" | b"Tw" | b"Tz" | b"TL" | b"Ts" => return refuse("text"),
+                b"Td" | b"TD" | b"Tm" | b"T*" => return refuse("text"),
+
+                // Marked content paints nothing itself. Its end needs no action: the only tag
+                // that matters is refused where it starts.
+                b"BMC" | b"BDC" | b"MP" | b"DP" => match ops.first() {
+                    Some(t) if t.kind == Kind::Name && t.text.as_ref() == b"OC" => {
+                        return refuse("optional-content");
+                    }
+                    Some(t) if t.kind == Kind::Name => {}
+                    _ => return refuse("operand"),
+                },
+                b"EMC" => {
+                    let [] = numbers(&ops)?;
+                }
+
+                // Only a Type 3 glyph may use d0 and d1, and only an inline image ID and EI.
+                b"d0" | b"d1" | b"ID" | b"EI" => return refuse("operator"),
+                b"BX" => compatibility += 1,
+                b"EX" if compatibility > 0 => compatibility -= 1,
+                // Between BX and EX an unknown operator is ignored (ISO 32000-1 7.8.2).
+                _ if compatibility > 0 => {}
+                _ => return refuse("operator"),
+            }
+            ops.clear();
+            self.hold_path()?;
+        }
+        // Operands or a path that nothing uses: the stream was cut off.
+        if !ops.is_empty() || !path.subs.is_empty() {
+            return refuse("content-end");
+        }
+        Ok(())
+    }
+
+    /// Charges the flattened points held now to the ledger.
+    fn hold_path(&mut self) -> Flow<()> {
+        let points = self.points.points.unsigned_abs();
+        let need = points.saturating_mul(POINT_BYTES);
+        let more = need.saturating_sub(self.path_held.bytes());
+        self.path_held.grow_by(more)?;
+        Ok(())
+    }
+
+    /// Adds the cubic `p` to `path`, which ends at `p[0]`, as line segments within [`CURVE_TOL`]
+    /// of it. The thumbnail flattener measures from the line through the ends, which loses a
+    /// curve that runs past them, and stops at a depth whatever error is left.
+    fn curve(&mut self, path: &mut Path, p: [Point; 4], depth: u32) -> Flow<()> {
+        self.meter.charge(1)?;
+        let [p0, c1, c2, p3] = p;
+        // The curve is inside the hull of its points, so controls near the chord keep it near.
+        if off_segment(c1, p0, p3) <= CURVE_TOL && off_segment(c2, p0, p3) <= CURVE_TOL {
+            path.line_to(&mut self.points, p3)?;
+            return self.hold_path();
+        }
+        if depth == 0 {
+            return refuse("coordinate");
+        }
+        // de Casteljau split at t = 1/2.
+        let mid = |a: Point, b: Point| Point {
+            x: (a.x + b.x) / 2.0,
+            y: (a.y + b.y) / 2.0,
+        };
+        let (ab, bc, cd) = (mid(p0, c1), mid(c1, c2), mid(c2, p3));
+        let (abc, bcd) = (mid(ab, bc), mid(bc, cd));
+        let half = mid(abc, bcd);
+        self.curve(path, [p0, ab, abc, half], depth - 1)?;
+        self.curve(path, [half, bcd, cd, p3], depth - 1)
+    }
+
+    /// Adds the rectangle `[x, y, width, height]` to `path`.
+    fn rect(&mut self, path: &mut Path, r: [f64; 4], m: &Matrix) -> Flow<()> {
+        let [x, y, w, h] = r;
+        for (x, y) in [(x, y), (x + w, y), (x + w, y + h), (x, y + h)] {
+            device(m, x, y)?;
+        }
+        rect_op(&mut self.points, path, &r, m)?;
+        Ok(())
+    }
+
+    /// Paints the inside of `path` in the fill colour.
+    fn fill(&mut self, path: &Path, even_odd: bool, gs: &State) -> Flow<()> {
+        // Overprint keeps the inks below, which an RGB canvas has lost. Without CMYK it has no
+        // effect.
+        if gs.overprint && gs.fill.space == Space::Cmyk {
+            return refuse("overprint");
+        }
+        let (image, clip, rgba) = (&mut self.image, &gs.clip, gs.fill.rgba);
+        let (meter, mem) = (&mut self.meter, &self.mem);
+        scan(&path.subs, even_odd, clip, meter, mem, |y, x0, x1| {
+            paint(image, clip, rgba, y, x0, x1);
+        })
+    }
+
+    /// The raw resource `name`, if a scope declares it. The search is charged by the size of
+    /// every dictionary it looks in.
+    fn lookup(&mut self, scope: i64, category: &[u8], name: &[u8]) -> Flow<Option<Object>> {
+        let meter = &mut self.meter;
+        let found = self.d.strict_resource_charged(scope, category, name, |d| {
+            meter.charge(d.0.keys().map(|k| k.len() as i64 + 1).sum())
+        });
+        found.map_err(|e| Stop::of(e, "resource"))
+    }
+
+    /// The raw resource `name`, which the page must have.
+    fn resource(&mut self, scope: i64, category: &[u8], name: &[u8]) -> Flow<Object> {
+        match self.lookup(scope, category, name)? {
+            Some(o) => Ok(o),
+            None => refuse("resource"),
+        }
+    }
+
+    /// The object `o` refers to, and the charge for the copy.
+    fn resolve(&mut self, o: &Object) -> Flow<(Object, Held)> {
+        let found = self.d.strict_resolve(o);
+        let o = found.map_err(|e| Stop::of(e, "resource"))?;
+        let size = o.copy_bytes();
+        self.meter.charge(i64::try_from(size).unwrap_or(i64::MAX))?;
+        let held = self.mem.charge(size)?;
+        Ok((o, held))
+    }
+
+    /// Refuses a scope that redefines the device colour spaces (ISO 32000-1 8.6.5.6).
+    fn default_spaces(&mut self, scope: i64) -> Flow<()> {
+        for key in [&b"DefaultGray"[..], b"DefaultRGB", b"DefaultCMYK"] {
+            if self.lookup(scope, b"ColorSpace", key)?.is_some() {
+                return refuse("default-color-space");
+            }
+        }
+        Ok(())
+    }
+
+    /// The colour space the operand of `cs` or `CS` names.
+    fn space(&mut self, name: &[u8], scope: i64) -> Flow<Space> {
+        if let Some(s) = device_space(name) {
+            return Ok(s);
+        }
+        if name == b"Pattern" {
+            return refuse("pattern");
+        }
+        let raw = self.resource(scope, b"ColorSpace", name)?;
+        let (o, _held) = self.resolve(&raw)?;
+        // A device space is a name, alone or as the only element of an array.
+        let (family, alone) = match &o {
+            Object::Name(n) => (n.as_slice(), true),
+            Object::Array(a) => match a.as_slice() {
+                [Object::Name(n), rest @ ..] => (n.as_slice(), rest.is_empty()),
+                _ => return refuse("color-space"),
+            },
+            _ => return refuse("color-space"),
+        };
+        match device_space(family) {
+            Some(s) if alone => Ok(s),
+            _ if family == b"Pattern" => refuse("pattern"),
+            _ => refuse("color-space"),
+        }
+    }
+
+    /// Applies the graphics state parameter dictionary `name`. The list of keys is closed: one
+    /// that is not known refuses.
+    fn ext_gstate(&mut self, name: &[u8], gs: &mut State, scope: i64) -> Flow<()> {
+        let raw = self.resource(scope, b"ExtGState", name)?;
+        let (Object::Dict(g), _held) = self.resolve(&raw)? else {
+            return refuse("resource");
+        };
+        for key in g.0.keys() {
+            match key.as_slice() {
+                // The state of strokes and text, which are refused themselves.
+                b"Type" | b"LW" | b"LC" | b"LJ" | b"ML" | b"D" | b"SA" | b"Font" | b"TK" => {}
+                // Precision, and the making of separations and halftones, which has no part here.
+                b"RI" | b"FL" | b"SM" | b"BG" | b"BG2" | b"UCR" | b"UCR2" | b"HT" | b"HTO" => {}
+                // How to read a soft mask and an overprint, which are refused themselves.
+                b"AIS" | b"OPM" | b"UseBlackPtComp" => {}
+                // Read below.
+                b"OP" | b"op" => {}
+                b"CA" | b"ca" => {
+                    if self.d.strict_number(&g, key)?.unwrap_or(1.0) < 1.0 {
+                        return refuse("constant-alpha");
+                    }
+                }
+                b"BM" => self.only_names(&g, key, &[b"Normal", b"Compatible"], "blend-mode")?,
+                b"SMask" => self.only_names(&g, key, &[b"None"], "soft-mask")?,
+                b"TR" | b"TR2" => {
+                    self.only_names(&g, key, &[b"Identity", b"Default"], "transfer-function")?;
+                }
+                _ => return refuse("ext-gstate"),
+            }
+        }
+        // Without `op`, `OP` also sets the overprint of fills (ISO 32000-1 table 58).
+        let both = self.d.strict_bool(&g, b"OP")?;
+        if let Some(v) = self.d.strict_bool(&g, b"op")?.or(both) {
+            gs.overprint = v;
+        }
+        Ok(())
+    }
+
+    /// Refuses `dict[key]` for `what` unless it is absent or one of `names`.
+    fn only_names(
+        &mut self,
+        dict: &Dict,
+        key: &[u8],
+        names: &[&[u8]],
+        what: &'static str,
+    ) -> Flow<()> {
+        match self.d.strict_entry(dict, key)? {
+            None => Ok(()),
+            Some(Object::Name(n)) if names.contains(&n.as_slice()) => Ok(()),
+            Some(_) => refuse(what),
+        }
+    }
+
+    /// Draws the XObject `name`, which must be a form (ISO 32000-1 8.10).
+    fn form(&mut self, name: &[u8], outer: &State, scope: i64, depth: i64) -> Flow<()> {
+        let raw = self.resource(scope, b"XObject", name)?;
+        let (Object::Stream(sd), _held) = self.resolve(&raw)? else {
+            return refuse("xobject");
+        };
+        match self.d.strict_name(&sd.dict, b"Subtype")?.as_deref() {
+            Some(b"Form") => {}
+            Some(b"Image") => return refuse("image"),
+            _ => return refuse("xobject"),
+        }
+        if self.d.strict_entry(&sd.dict, b"OC")?.is_some() {
+            return refuse("optional-content");
+        }
+        // A /Group is not read, for the reason given for the page's.
+        let max_depth = self.lim.form_depth().min(MAX_NATIVE_DEPTH);
+        check("form-depth", depth + 1, max_depth)?;
+        self.forms += 1;
+        check("form-invocations", self.forms, self.lim.form_invocations())?;
+
+        let matrix = self.entry_numbers::<6>(&sd.dict, b"Matrix")?;
+        let matrix = matrix.map_or(IDENTITY, Matrix);
+        let Some([x0, y0, x1, y1]) = self.entry_numbers::<4>(&sd.dict, b"BBox")? else {
+            return refuse("form");
+        };
+        let bbox = [x0, y0, x1 - x0, y1 - y0];
+        let mut gs = outer.clone();
+        gs.ctm = finite(matrix.mul(&gs.ctm))?;
+        let mut path = Path::default();
+        self.rect(&mut path, bbox, &gs.ctm)?;
+        let (meter, mem) = (&mut self.meter, &self.mem);
+        gs.clip = gs.clip.intersect(&path.subs, false, meter, mem)?;
+        path.reset(&mut self.points);
+
+        // Charged while the scope holds the copy: many invocations can name one large dictionary.
+        let (resources, _resources_held) = match sd.dict.find(b"Resources") {
+            None | Some(Object::Null) => (None, None),
+            Some(o) => match self.resolve(o)? {
+                (Object::Dict(d), held) => (Some(d), Some(held)),
+                _ => return refuse("object"),
+            },
+        };
+        let id = self.d.identify(&raw);
+        let cached = self.d.page_forms.get(&id).cloned();
+        let content = match cached {
+            Some(c) => c,
+            None => {
+                let c = self.d.strict_stream_content(&sd, self.meter.cancel);
+                let c = c.map_err(|e| Stop::of(e, "form"))?;
+                self.d.page_forms.insert(id, Arc::clone(&c));
+                c
+            }
+        };
+        let scopes = self.d.scopes.len();
+        let inner = self.d.add_scope(resources, scope);
+        self.default_spaces(inner)?;
+        self.run(&content, gs, inner, depth + 1)?;
+        self.d.scopes.truncate(scopes);
+        Ok(())
+    }
+
+    /// `dict[key]` as `N` numbers, `None` when absent. The array is charged, and its length
+    /// checked, before the elements are read.
+    fn entry_numbers<const N: usize>(&mut self, dict: &Dict, key: &[u8]) -> Flow<Option<[f64; N]>> {
+        let raw = match dict.find(key) {
+            None | Some(Object::Null) => return Ok(None),
+            Some(o) => o,
+        };
+        let (Object::Array(a), _held) = self.resolve(raw)? else {
+            return refuse("object");
+        };
+        if a.len() != N {
+            return refuse("form");
+        }
+        let mut out = [0.0; N];
+        for (v, o) in out.iter_mut().zip(&a) {
+            *v = match self.d.strict_resolve(o)? {
+                Object::Integer(i) => i as f64,
+                Object::Float(f) if f.is_finite() => f,
+                _ => return refuse("object"),
+            };
+        }
+        Ok(Some(out))
+    }
+}
+
+/// The distance from `p` to the segment `a`-`b`.
+fn off_segment(p: Point, a: Point, b: Point) -> f64 {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let (px, py) = (p.x - a.x, p.y - a.y);
+    let length = dx * dx + dy * dy;
+    let t = if length > 0.0 {
+        ((px * dx + py * dy) / length).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    f64::hypot(px - t * dx, py - t * dy)
+}
+
+/// Sets the pixels `x0..x1` of row `y` that `clip` shows. They are inside the canvas.
+fn paint(image: &mut Rgba, clip: &Clip, rgba: [u8; 4], y: i64, x0: i64, x1: i64) {
+    let ends = (image.pix_offset(x0, y), image.pix_offset(x1 - 1, y));
+    let (Some(first), Some(last)) = ends else {
+        return;
+    };
+    let Some(row) = image.pix.get_mut(first..last + 4) else {
+        return;
+    };
+    let pixels = row.chunks_exact_mut(4);
+    match clip.row(y, x0, x1) {
+        None => pixels.for_each(|p| p.copy_from_slice(&rgba)),
+        Some(on) => {
+            for (p, on) in pixels.zip(on) {
+                if *on {
+                    p.copy_from_slice(&rgba);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

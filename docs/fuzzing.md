@@ -40,6 +40,7 @@ build-and-inspect helper.
 | `extract` | `extract::extract_page_raster`, pages 1 and 2 | |
 | `open_document` | `opendoc::open_document`, then `info` and `page_raster` for every page up to the first 32 | the state a document keeps from page to page: the page index, the cumulative caps, the dropped page records |
 | `render` | `render_page::render_page`, page 1 at 128 px | |
+| `flatten` | `Document::flatten_page`, page 1 at 36 dpi | asserts the peak is under `max_alloc` + 64 MiB |
 | `optimize` | `optimize::optimize` with linearize and JPEG recompress (q75) on | |
 | `stamp` | `stamp::stamp_text_layer` with a fixed one-word layer on pages 1 and 2 | a 2 s watchdog sets the cancel flag, as a defensive bound: a repaired xref can claim object number ~10^10, and pdf-go's writer walks `0..Size`; the pinned pdf-rs visits only the xref table's numbers |
 | `replace_images` | `inspect`, then `substitute::replace_images` for every substitutable image, as a 1x1 grey pixel | |
@@ -59,7 +60,7 @@ call, so the fuzzer cannot see the crate's total: `-malloc_limit_mb=512` catches
 512 MiB and `-rss_limit_mb=2048` catches growth over time, not a call that overruns `max_alloc` in
 pieces; `common::measure` (a counting global allocator) covers that for `embed_jpeg` (Go's 64 MiB + 16*len bound on `exif_rotation`), `transcode_png` (peak under 8 MiB + 16*len) and `build_and_inspect` (peak under `max_alloc` + 64 MiB). The values: `max_alloc` 256 MiB, `max_threads` 1, `max_image_pixels` and
 `max_encoded_image_pixels` 4 Mpx, `max_raster_side` 2048 and `max_raster_pixels` 1 Mpx, streams and
-retained bytes 16 MiB, fonts 4 MiB, 20,000 objects and 500 pages, `max_png_text_bytes` 1 MiB. A
+retained bytes 16 MiB, `max_raster_work` 1 << 26, fonts 4 MiB, 20,000 objects and 500 pages, `max_png_text_bytes` 1 MiB. A
 target that needs a tighter cap sets it itself (`transcode_png` 4096 px, `build_pdf` 65,536 px,
 `content_walk` 16 form invocations).
 
@@ -77,6 +78,7 @@ Seeds are `tests/fuzz/seeds/<target>/` (committed). Where they come from:
 | `xmp` | XMP packets from the corpus PDFs, and three by hand |
 | `provenance_json` | a record by hand, and edge cases |
 | `tounicode` | a CMap by hand |
+| `flatten` | PDFs by hand: one that is drawn, one that is refused |
 | `sfnt` | the small fonts in `tests/data/sfnt` |
 | `cff`, `type1` | CFF programs from the corpus PDFs; a Type 1 program built by hand (raw and PFB) |
 | `inspect`, `extract`, `open_document`, `render`, `optimize`, `stamp`, `replace_images`, `provenance` | PDFs of at most 120 KB from `tests/data/real`, `straighten` and `encrypt-census` (`stamp` etc. start from `test.pdf`; `stamp` and `build_from_pages` also from the multi-page `bookletTestA6.pdf` and `zineTest.pdf`, because both targets ask for page 2) |

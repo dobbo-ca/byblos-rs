@@ -63,6 +63,16 @@ fn wrong_type(key: &[u8]) -> Error {
 
 /// A failed dereference: a limit stays one, anything else refuses.
 fn deref_failed(lim: &Limits, e: pdf::Error) -> Error {
+    // The cumulative decode budget of the document, which `pdf_err` names like the cap on one
+    // stream. What is left of it depends on the calls before.
+    if e.is_limit_exceeded() && e.is_decode_limit_exceeded() {
+        let max = lim.total_decode_bytes();
+        return Error::Limit {
+            name: "total-decode-bytes",
+            got: max.saturating_add(1),
+            max,
+        };
+    }
     match pdf_err(lim, "strict", "byblos/pdfdoc: strict: dereference", e) {
         Error::Pdf(p) => refuse(p),
         other => other,
@@ -224,21 +234,37 @@ impl Doc {
         category: &[u8],
         name: &[u8],
     ) -> Result<Option<Object>> {
+        self.strict_resource_charged(scope, category, name, |_| Ok(()))
+    }
+
+    /// [`Doc::strict_resource`], with `charge` called for each dictionary before it is searched:
+    /// a name that is not in one costs a decode of every key.
+    pub(crate) fn strict_resource_charged(
+        &mut self,
+        scope: i64,
+        category: &[u8],
+        name: &[u8],
+        mut charge: impl FnMut(&Dict) -> Result<()>,
+    ) -> Result<Option<Object>> {
         let mut i = scope;
         while let Some(s) = usize::try_from(i).ok().and_then(|i| self.scopes.get(i)) {
-            if let Some(c) = s.res.as_ref().and_then(|r| r.find(category))
-                && !c.is_null()
-            {
-                match self.ctx.xref.dereference(c) {
-                    Ok(Object::Dict(d)) => {
-                        if let Some(o) = d.find(name)
-                            && !o.is_null()
-                        {
-                            return Ok(Some(o.clone()));
+            if let Some(res) = &s.res {
+                charge(res)?;
+                if let Some(c) = res.find(category)
+                    && !c.is_null()
+                {
+                    match self.ctx.xref.dereference(c) {
+                        Ok(Object::Dict(d)) => {
+                            charge(d)?;
+                            if let Some(o) = d.find(name)
+                                && !o.is_null()
+                            {
+                                return Ok(Some(o.clone()));
+                            }
                         }
+                        Ok(_) => return Err(wrong_type(category)),
+                        Err(e) => return Err(deref_failed(&self.lim, e)),
                     }
-                    Ok(_) => return Err(wrong_type(category)),
-                    Err(e) => return Err(deref_failed(&self.lim, e)),
                 }
             }
             i = s.parent;

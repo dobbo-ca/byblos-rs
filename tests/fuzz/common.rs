@@ -88,6 +88,7 @@ pub fn limits() -> Limits {
         max_raster_pixels: 1 << 20,
         max_path_points: 1 << 16,
         max_fill_work: 1 << 24,
+        max_raster_work: 1 << 26,
         ..Limits::default()
     }
 }

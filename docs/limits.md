@@ -38,16 +38,17 @@ depends on another is also 0, which means "derive it", as Go's zero value does:
 | `max_inline_images` | 262 144 | inline images one page walk records: `Limit("inline-images")` |
 | `max_unresolved` | 262 144 | unresolved references one page walk records: `Limit("unresolved")` |
 | `max_object_stream_entries` | `max_objects` | objects packed in object streams over one parse (to pdf-rs) |
-| `max_total_decode_bytes` | `max_stream_bytes` | bytes pdf-rs decodes over one parse (to pdf-rs) |
+| `max_total_decode_bytes` | `max_stream_bytes` | bytes pdf-rs decodes over one parse (to pdf-rs). The strict reads report it as `Limit("total-decode-bytes")` |
 | `max_object_bytes` | `max_stream_bytes` | one indirect object, stream payload excluded (to pdf-rs) |
 | `max_parsed_bytes` | derived | estimated heap of the parsed objects (to pdf-rs) |
 | `max_stream_total_bytes` | 0 (off) | encoded stream bytes pdf-rs reads over one parse |
 | `max_retained_bytes` | 128 MiB | what one page's content walk keeps: `Limit("retained-bytes")` |
 | `max_encoded_image_pixels` | 1 << 26 | `embed_png` and `build_pdf`: `Limit("encoded-image-pixels")` |
 | `max_png_text_bytes` | 64 MiB | text from one PNG's text chunks: `Limit("png-text-bytes")` |
-| `max_raster_side`, `max_raster_pixels` | 20 000; 1 << 26 | the `render_page` canvas: `Limit("raster-side")`, `Limit("raster-pixels")` |
+| `max_raster_side`, `max_raster_pixels` | 20 000; 1 << 26 | the `render_page` and `flatten_page` canvas: `Limit("raster-side")`, `Limit("raster-pixels")` |
 | `max_render_font_bytes` | 16 MiB | font bytes one render retains; past it the render skips fonts and carries on |
 | `max_path_points`, `max_fill_work` | 1 << 21; 1 << 28 | render path points and scanline work: `Limit("path-points")`, `Limit("fill-work")` |
+| `max_raster_work` | 1 << 31 | work of one `Document::flatten_page`: tokens, source bytes, resource dictionary keys searched, active edges per row and painted pixels, summed (`raster-work`). `flatten_page` reports this cap and every other cap on the page as `Unrenderable`, not as `Limit`. No Go counterpart |
 | `max_gstate_depth`, `max_form_depth`, `max_form_invocations` | 0 (in force 1024; 8; 4096) | `q` nesting, Form XObject nesting and invocations: `Limit("q-depth")`, `Limit("form-depth")`, `Limit("form-invocations")` |
 | `max_operands`, `max_text_shows`, `max_paints` | 8192; 1 << 16; 1 << 18 | pending operands, recorded text shows and paints; past them the walk stops recording and carries on |
 | `max_alloc` | 4 GiB | bytes, the enforced peak of one call, all threads and nested crates: `Error::Alloc` |
@@ -91,7 +92,7 @@ it is rewritten). What is left:
   capped at what the held output leaves; `api::properties` takes no `Mem`
   ([needs-from-pdf-rs.md](needs-from-pdf-rs.md) 2.12).
 - L2: the content walk's retained bytes (`Scan`) are not on the document ledger.
-- L3: render path points and edge lists are uncharged.
+- L3: `render_page` path points and edge lists are uncharged (`flatten_page` charges its own).
 - L7: JBIG2 and `gray_image` buffers are checked one at a time against the budget.
 
 ## Conversion to pdf-rs
@@ -142,6 +143,7 @@ is the trailer `/Size`; pass `objects()` where Go's `defaultConfig` runs without
 | `render_page` | `render_page`, page 1, 400 px | the same five |
 | `optimize`, `optimize-linearize-recompress` | `optimize` | the same five |
 | `stamp` | `stamp_text_layer` | the same five |
+| `flatten_page` | `Document::flatten_page`, page 1, 100 dpi | `tests/fuzz/seeds/flatten/fills.pdf` |
 | `sauvola` | `sauvola` | 800 x 1000 RGBA page |
 | `downsample-rgb`, `downsample-1bit` | `downsample` 300 to 150 dpi | 800 x 1000 RGBA; 800 x 1000 grey, declared 1 bit |
 | `quantize-png`, `quantize-indexed` | `quantize_png`, `quantize_indexed`, 16 and 256 colours | 800 x 1000 RGBA |
@@ -156,6 +158,7 @@ is the trailer `/Size`; pass `objects()` where Go's `defaultConfig` runs without
 | `max_threads` | threads (3) and output (1), every case |
 | `max_image_pixels` | `downsample-*`, `sauvola`, `quantize-*` (refused from the bounds before allocation), `src/*/tests.rs` |
 | `max_encoded_image_pixels`, `max_png_text_bytes` | `embed-build`, `build-jbig2-3-pages`; the refusals are in `src/embed/tests.rs`, `src/build/tests.rs` |
+| `max_raster_work` | `flatten_page` (peak and threads); the refusals are in `src/render/archival/tests.rs` |
 | `max_raster_side`, `max_raster_pixels`, `max_path_points`, `max_fill_work`, `max_gstate_depth`, `max_render_font_bytes` | `render_page` (peak and threads); the refusals are in `src/render/page_tests.rs` |
 | `max_retained_bytes`, `max_images`, `max_inline_images`, `max_unresolved`, `max_form_depth`, `max_form_invocations`, `max_operands`, `max_text_shows`, `max_paints` | `inspect`, `extract` (peak and threads); the refusals are in `src/content/walk_tests.rs` and `src/inspect.rs` |
 | `max_objects`, `max_pages`, `max_stream_bytes`, `max_page_stream_bytes`, `max_font_program_bytes`, `max_object_stream_entries`, `max_total_decode_bytes`, `max_object_bytes`, `max_parsed_bytes`, `max_stream_total_bytes` | every PDF case through `pdfdoc::open`; the refusals are in `src/pdfdoc/tests.rs` |
