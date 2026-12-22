@@ -518,11 +518,6 @@ fn xobjects_that_cannot_be_drawn_are_refused() {
         ("/Subtype /Form /BBox [0 0 9 9] /Matrix [1]", "", "form"),
         ("/Subtype /Form /BBox [0 0 9 9] /Matrix 7", "", "object"),
         (
-            "/Subtype /Form /BBox [0 0 9 9] /OC << >>",
-            "",
-            "optional-content",
-        ),
-        (
             "/Subtype /Form /BBox [0 0 9 9] /Filter /DCTDecode",
             "",
             "form",

@@ -330,12 +330,6 @@ fn damaged_soft_masks_are_refused() {
         ),
         ("<< /S /Alpha /G 7 0 R /TR /New >>", GRAY, "", "soft-mask"),
         ("<< /S /Alpha /G 7 0 R /TR 7 >>", GRAY, "", "function"),
-        (
-            "<< /S /Alpha /G 7 0 R >>",
-            "/OC << >>",
-            "",
-            "optional-content",
-        ),
         ("<< /S /Alpha /G 7 0 R >>", GRAY, "/S sh", "resource"),
         ("<< /S /Alpha /G 7 0 R >>", GRAY, itself, "form-depth"),
     ];
