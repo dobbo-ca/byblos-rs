@@ -18,7 +18,13 @@ The radius is 2 px at 150 dpi, and 1 px for the fixtures repeated at 300 and 400
 These bounds are starting values, set before any measurement. The job prints the numbers of every
 fixture before it fails; tune the bounds from that log and record them here.
 
-It does not check glyphs, and has no fixtures for refused pages (the unit tests assert those).
+The `text-*` and `truetype-*` fixtures embed their fonts: two of the bundled faces as CFF programs,
+and a TrueType program that the example builds. A font without a program would compare two faces and
+not two renderers. A glyph here marks every pixel its outline touches, and `pdftoppm` may move its
+origin to a whole pixel, so the fixtures run at 150 dpi only, with the wider radius. Type 1 programs
+and the choice of a glyph for a code are left to the unit tests.
+
+There are no fixtures for refused pages (the unit tests assert those).
 
 The `image-*` fixtures draw images of large flat colour blocks, so that the two ways of resampling
 differ only at the edges of the blocks.

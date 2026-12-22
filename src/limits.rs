@@ -75,8 +75,9 @@ pub struct Limits {
     pub max_raster_side: i64,
     /// Caps the `render_page` canvas in total (`raster-pixels`). Default 1 << 26.
     pub max_raster_pixels: i64,
-    /// Caps the font bytes one render retains. Past it the render skips further fonts and
-    /// carries on. Default 16 MiB.
+    /// Caps the font bytes one render retains. Past it `render_page` skips further fonts and
+    /// carries on, and `Document::flatten_page` refuses the page (`render-font-bytes`). Default
+    /// 16 MiB.
     pub max_render_font_bytes: i64,
     /// Caps the flattened device points a render holds for the current path (`path-points`).
     /// Default 1 << 21.
@@ -86,8 +87,8 @@ pub struct Limits {
     pub max_fill_work: i64,
     /// Caps the work of one `Document::flatten_page` (`raster-work`): one unit per token and
     /// source byte, active edge per row, painted pixel and image sample read, 64 or more per piece
-    /// of a stroke, and the decoding of an image by its size. It has no Go counterpart. Default
-    /// 1 << 31.
+    /// of a stroke, the decoding of an image by its size, and the reading of a font program and of
+    /// each glyph drawn. It has no Go counterpart. Default 1 << 31.
     pub max_raster_work: i64,
     /// Caps `q` nesting in the content walk and the render (`q-depth`). Default (0): 1024.
     pub max_gstate_depth: i64,

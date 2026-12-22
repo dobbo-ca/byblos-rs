@@ -157,6 +157,7 @@ pub(crate) fn load_glyf(
         first_off_curve: Point26_6::default(),
         last_off_curve: Point26_6::default(),
         seg: Segment::default(),
+        skip_anchors: f.glyph_data.skip_anchors,
     };
     while g.next_contour() {
         while g.next_segment() {
@@ -400,6 +401,7 @@ struct GlyfIter<'a> {
     first_off_curve: Point26_6,
     last_off_curve: Point26_6,
     seg: Segment,
+    skip_anchors: bool,
 }
 
 impl GlyfIter<'_> {
@@ -502,6 +504,10 @@ impl GlyfIter<'_> {
         while !self.closed {
             if self.closing || !self.next_point() {
                 self.closing = true;
+                // Only a contour of one off-curve point ends before it has a point to move to.
+                if self.skip_anchors && !self.first_on_curve_valid {
+                    return false;
+                }
                 self.close();
                 return true;
             }

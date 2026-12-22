@@ -578,7 +578,7 @@ impl Raster<'_> {
     }
 
     /// `dict[key]`, if there is one, resolved and charged.
-    fn entry(&mut self, dict: &Dict, key: &[u8]) -> Flow<Option<(Object, Held)>> {
+    pub(super) fn entry(&mut self, dict: &Dict, key: &[u8]) -> Flow<Option<(Object, Held)>> {
         match dict.find(key) {
             None | Some(Object::Null) => Ok(None),
             Some(o) => self.resolve(o).map(Some),
