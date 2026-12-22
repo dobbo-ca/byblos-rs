@@ -9,13 +9,13 @@ crates are transitive, through pdf-rs and jpeg-rs: `rayon` 1.12.0, `rayon-core` 
 
 | Crate | Source | Why |
 |---|---|---|
-| `pdf` | git, `dobbo-ca/pdf-rs`, rev `3854d8e` | everything `internal/pdfdoc` takes from pdf-go: reading, validating, optimising and writing PDFs and extracting images. Also `Mem` (the shared `max_alloc` ledger, which several documents of one call share through the `*_with_mem` entry points), `GoTime` and `WriteEnv`, `filter::goflate::ZlibWriter` (Go's zlib at levels 1, 6 and 9, byte-exact), `filter::gojpeg` (Go's `image/jpeg` decoder) and `crypto::md5`. Wave 1 uses only the library parts, wave 2 the PDF API |
-| `jpeg` | git, `dobbo-ca/jpeg-rs`, rev `c0cf0fc` | the libjpeg-turbo-exact decode that `extract.go` runs through jpeg-go, with `Format::{Rgba, Gray}` |
+| `pdf` | git, `dobbo-ca/pdf-rs`, rev `19d7419` | everything `internal/pdfdoc` takes from pdf-go: reading, validating, optimising and writing PDFs and extracting images. Also `Mem` (the shared `max_alloc` ledger, which several documents of one call share through the `*_with_mem` entry points), `GoTime` and `WriteEnv`, `filter::goflate::ZlibWriter` (Go's zlib at levels 1, 6 and 9, byte-exact), `filter::gojpeg` (Go's `image/jpeg` decoder) and `crypto::md5`. Wave 1 uses only the library parts, wave 2 the PDF API |
+| `jpeg` | git, `dobbo-ca/jpeg-rs`, rev `cf437ee` | the libjpeg-turbo-exact decode that `extract.go` runs through jpeg-go, with `Format::{Rgba, Gray}` |
 | `deflate` | git, `dobbo-ca/deflate-rs`, rev `211232f` | every inflate byblos does is decode-only and Go-exact: png-rs (the PNG decoder), PNG text chunks, `TranscodePNG`, the adler32 check of a Flate stream |
-| `png` | git, `dobbo-ca/png-rs`, rev `1a4cd76` | the PNG decoder (`Profile::Go`, `Format::Native`): Go `image/png`'s chunk walk, checksums, zlib stream, unfiltering and errors. `image/png_read.rs` turns its rows into Go's image types and maps its errors. It pins its own deflate-rs rev, bumped separately from byblos's |
+| `png` | git, `dobbo-ca/png-rs`, rev `31aa8d9` | the PNG decoder (`Profile::Go`, `Format::Native`): Go `image/png`'s chunk walk, checksums, zlib stream, unfiltering and errors. `image/png_read.rs` turns its rows into Go's image types and maps its errors. It pins its own deflate-rs rev, bumped separately from byblos's |
 
-**One copy of jpeg-rs and deflate-rs.** byblos-rs pins the same revs as pdf-rs `3854d8e`
-(jpeg-rs `c0cf0fc`, deflate-rs `211232f`), so each crate links once, and the types that cross
+**One copy of jpeg-rs and deflate-rs.** byblos-rs pins the same revs as pdf-rs `19d7419`
+(jpeg-rs `cf437ee`, deflate-rs `211232f`), so each crate links once, and the types that cross
 pdf-rs's API (`pdf::Error::Flate`, `pdf::Error::Jpeg`, the image types of `gojpeg::GoImage`) are
 the ones byblos uses. Bump the three revs together.
 
