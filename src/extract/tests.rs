@@ -2099,3 +2099,143 @@ fn straightened_background_wash_and_stack_still_extract() {
         }
     }
 }
+
+/// Ports of extract_refusal_reasons_test.go. `refusal_pdf` is a one-page PDF whose only content
+/// is one 1x1 image with the given extra image-dictionary entries and stream bytes, plus any
+/// extra objects (numbered from 6).
+fn refusal_pdf(img: &str, data: &[u8], extra: &[&str]) -> Vec<u8> {
+    let content = "q 100 0 0 100 0 0 cm /Im1 Do Q";
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources \
+                << /XObject << /Im1 5 0 R >> >> >>";
+    let mut image = format!(
+        "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 {img} /Length {} >>\nstream\n",
+        data.len()
+    )
+    .into_bytes();
+    image.extend_from_slice(data);
+    image.extend_from_slice(b"\nendstream");
+    let mut objs: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        page.as_bytes().to_vec(),
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        )
+        .into_bytes(),
+        image,
+    ];
+    objs.extend(extra.iter().map(|o| o.as_bytes().to_vec()));
+    let mut b = b"%PDF-1.7\n".to_vec();
+    let mut offs = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        offs.push(b.len());
+        b.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
+        b.extend_from_slice(o);
+        b.extend_from_slice(b"\nendobj\n");
+    }
+    let x = b.len();
+    let n = objs.len() + 1;
+    b.extend_from_slice(format!("xref\n0 {n}\n0000000000 65535 f \n").as_bytes());
+    for o in offs {
+        b.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    b.extend_from_slice(
+        format!("trailer\n<< /Size {n} /Root 1 0 R >>\nstartxref\n{x}\n%%EOF\n").as_bytes(),
+    );
+    b
+}
+
+/// A JPEG header with a 1x1 frame in the given SOF marker and precision, enough for the frame
+/// check and no decoder to read.
+fn sof_jpeg(sof: u8, prec: u8) -> Vec<u8> {
+    vec![
+        0xFF, 0xD8, 0xFF, sof, 0, 11, prec, 0, 1, 0, 1, 1, 1, 0x11, 0, 0xFF, 0xDA, 0, 8, 1, 1, 0,
+        0, 63, 0, 0xFF, 0xD9,
+    ]
+}
+
+#[test]
+fn extract_refuses_colour_spaces_and_dct_variants_by_reason() {
+    const BPC: &str = "/BitsPerComponent 8";
+    const WHITE: &str = "<< /WhitePoint [0.95 1 1.09] >>";
+    let dct = |sof, prec| {
+        let img = format!("/ColorSpace /DeviceGray /Filter /DCTDecode {BPC}");
+        refusal_pdf(&img, &sof_jpeg(sof, prec), &[])
+    };
+    let cs = |space: &str, data: &[u8], extra: &[&str]| {
+        refusal_pdf(&format!("/ColorSpace {space} {BPC}"), data, extra)
+    };
+    let func = "<< /FunctionType 4 /Domain [0 1 0 1] /Range [0 100 -100 100 -100 100] /Length 15 \
+                >>\nstream\n{pop pop 0 0 0}\nendstream";
+    let cases = [
+        (
+            "lab",
+            "colorspace-lab",
+            cs(&format!("[/Lab {WHITE}]"), b"abc", &[]),
+        ),
+        (
+            "calgray",
+            "colorspace-calgray",
+            cs(&format!("[/CalGray {WHITE}]"), b"a", &[]),
+        ),
+        (
+            "indexed-lab",
+            "colorspace-indexed-lab",
+            cs(&format!("[/Indexed [/Lab {WHITE}] 0 <000000>]"), b"a", &[]),
+        ),
+        (
+            "devicen",
+            "colorspace-devicen",
+            cs(
+                &format!("[/DeviceN [/A /B] [/Lab {WHITE}] 6 0 R]"),
+                b"ab",
+                &[func],
+            ),
+        ),
+        ("dct-arith", "codec-dct-arith", dct(0xC9, 8)),
+        ("dct-lossless", "codec-dct-lossless", dct(0xC3, 8)),
+        ("dct-12bit", "codec-dct-12bit", dct(0xC1, 12)),
+    ];
+    for (name, reason, pdf) in cases {
+        let e = extract(&pdf, 1).unwrap_err();
+        assert_eq!(e.class(), format!("refused/unsupported-{reason}"), "{name}");
+        assert!(
+            matches!(&e, Error::Refused { class, .. } if !class.is_empty()),
+            "{name}"
+        );
+    }
+}
+
+// A filter pdf-rs will not decode is not a colour-space refusal, whatever the colour space is
+// called: the reason must never carry document data.
+#[test]
+fn extract_filter_refusal_is_not_a_colour_space_reason() {
+    for cs in [
+        "[/Patient#20Name#20DOB#201970]",
+        "[/ICCBased 6 0 R]",
+        "[/Indexed /DeviceRGB 0 <000000>]",
+    ] {
+        let img = format!("/ColorSpace {cs} /BitsPerComponent 8 /Filter /ASCIIHexDecode");
+        if let Err(e) = extract(&refusal_pdf(&img, b"00>", &[]), 1) {
+            assert!(
+                !e.class().starts_with("refused/unsupported-colorspace"),
+                "{cs}: {e}"
+            );
+        }
+    }
+    // A filter name that spells the render prefix must not pass for a render refusal.
+    for filter in [
+        "/image#20obj#235#20render#20x",
+        "[/image#20obj#235#20render#20x /ASCIIHexDecode]",
+    ] {
+        let lab = "[/Lab << /WhitePoint [0.95 1 1.09] >>]";
+        let img = format!("/ColorSpace {lab} /BitsPerComponent 8 /Filter {filter}");
+        if let Err(e) = extract(&refusal_pdf(&img, b"00>", &[]), 1) {
+            assert!(
+                !e.class().starts_with("refused/unsupported-colorspace"),
+                "{filter}: {e}"
+            );
+        }
+    }
+}

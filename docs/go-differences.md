@@ -63,6 +63,18 @@ difference below says otherwise.
   (`internal/pdfdoc/buildpages.go:559,796`), so its object numbering is random per run. Rust
   copies in sorted key order, which is what the parity oracle's patched Go does.
 
+- **Refusal reasons of byblos #139, ahead of the oracle.** The port is of 086b88b, but
+  `extract_page_raster` also gives the refusal reasons that byblos #139 (001e97a) added:
+  `unsupported-colorspace-<space>` (`lab`, `calgray`, `indexed-<base>`, `devicen`, `unknown`
+  for a family the PDF spec does not define; raised when pdf-rs's render step refuses the
+  colour space, as pdfcpu's did) and `unsupported-codec-dct-<variant>` (`arith`, `lossless`,
+  `12bit`, from `dct::Frame::variant`) in place of `unsupported-codec-jpg`. At 086b88b the
+  colour-space case was a read failure (`pdf/unsupported-resource`), so `refused/<reason>` in
+  the oracle's `.err` files differs for such inputs until the oracle moves to v0.12.0. Neither
+  class table changes: `divert_class` sends `unsupported-codec-dct-*` to `unsupported-codec`
+  and `unsupported-colorspace-*` to `not-single-raster`, as Go's does, and
+  `Error::UnsupportedColorSpace` keeps the class of the pdf-rs error it wraps.
+
 ## Not checked yet
 
 - Whether Rust's `{:.N}` matches Go's `%.Nf` on every exact tie. `src/go/fmt.rs` pins the cases

@@ -739,7 +739,20 @@ pub fn extract_page(d: &mut Doc, page: usize, cancel: &AtomicBool) -> Extracted 
         Err(e @ Error::UnsupportedCodec) => {
             return refuse(page, "unsupported-codec", codec_err(&e.to_string(), None));
         }
-        Err(e) => return fail(e),
+        // An image whose colour space pdf-rs will not render: the page is understood, its colour
+        // space is not. The reason names the family, never document data (`color_space_name`).
+        Err(e) => {
+            let reason = match &e {
+                Error::UnsupportedColorSpace { space, .. } => {
+                    Some(format!("unsupported-colorspace-{space}"))
+                }
+                _ => None,
+            };
+            return match reason {
+                Some(r) => refuse(page, &r, e),
+                None => fail(e),
+            };
+        }
     };
     let img = match decode_raster(d, placement.id, &data, file_type, cancel) {
         Decoded::Image(i) => i,
@@ -952,10 +965,22 @@ fn decode_raster(
                 // which is why decode-tiff is rare in practice rather than dead. No
                 // NotImplemented either (byb-bjh): the decoder cannot tell an unsupported
                 // compression from a corrupt file, so naming the capability would be a guess.
-                Err(e) => Decoded::Refuse {
-                    reason: format!("unsupported-codec-{file_type}"),
-                    err: codec_err(&format!("{file_type}: {e}"), None),
-                },
+                //
+                // A JPEG whose frame no byblos decoder reads names why instead of the file type:
+                // arithmetic coding, lossless or 12-bit (`Frame::variant`).
+                Err(e) => {
+                    let mut reason = format!("unsupported-codec-{file_type}");
+                    if data.starts_with(&[0xFF, 0xD8])
+                        && let Some(f) = dct::parse(data)
+                        && !f.variant().is_empty()
+                    {
+                        reason = format!("unsupported-codec-dct-{}", f.variant());
+                    }
+                    Decoded::Refuse {
+                        reason,
+                        err: codec_err(&format!("{file_type}: {e}"), None),
+                    }
+                }
             }
         }
     }
