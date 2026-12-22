@@ -468,7 +468,7 @@ impl Raster<'_> {
     /// other where they overlap (ISO 32000-1 9.3.8), so those of one colour are one paint.
     fn text_brush(&mut self, text: &mut TextObject, gs: &State) -> Flow<Brush> {
         if !gs.text_knockout {
-            return self.brush(gs.fill, gs.fill_alpha, gs);
+            return self.brush(&gs.fill, gs.fill_alpha, gs);
         }
         let rgba = gs.fill.under(gs.fill_alpha);
         if let Some(last) = text.brush {
@@ -480,7 +480,7 @@ impl Raster<'_> {
                 return refuse("text-knockout");
             }
         }
-        let brush = self.brush(gs.fill, gs.fill_alpha, gs)?;
+        let brush = self.brush(&gs.fill, gs.fill_alpha, gs)?;
         text.brush = Some(brush);
         Ok(brush)
     }

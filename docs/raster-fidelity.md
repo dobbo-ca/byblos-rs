@@ -33,3 +33,8 @@ differ only at the edges of the blocks.
 The `alpha-*` fixtures paint at a constant alpha of a half. None fills and strokes one path at once:
 the stroke then replaces the fill below it (ISO 32000-1 11.7.4.4), which renderers do not all follow,
 so a unit test asserts it. The `annot-*` fixtures put annotations over the page.
+
+The `space-*` fixtures paint three colours in each colour space that is not a device space, and in
+Separation and DeviceN spaces with a function of each type. The calibrated spaces have gammas and
+primaries close to those of sRGB, because not every renderer looks at them. An ICC profile has no
+fixture: `flatten_page` does not read it, and a reference that does would compare two profiles.

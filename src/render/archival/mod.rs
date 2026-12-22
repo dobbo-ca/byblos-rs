@@ -5,29 +5,30 @@
 //! silence: an early return without paint is only for what the PDF specification says is not
 //! visible, with a comment that says why.
 //!
-//! Supported so far: path fills and strokes, clip paths, DeviceGray, DeviceRGB and DeviceCMYK,
-//! images with their masks, Form XObjects, filled or invisible text in Type 1, TrueType and
-//! composite fonts, constant alpha in the Normal blend mode, and the appearance streams of
-//! annotations. Other fonts, stroked text, shadings, patterns, other transparency and optional
-//! content are refused. There is no colour management: CMYK is converted the naive way, and an ICC
-//! profile is taken for the device space with as many components.
+//! Supported so far: path fills and strokes, clip paths, every colour space but Pattern, images
+//! with their masks, Form XObjects, filled or invisible text in Type 1, TrueType and composite
+//! fonts, constant alpha in the Normal blend mode, and the appearance streams of annotations.
+//! Other fonts, stroked text, shadings, patterns, other transparency and optional content are
+//! refused. CMYK is converted the naive way, and an ICC profile is taken for the device space with
+//! as many components (`color` has the details).
 //!
 //! The entry point is [`Document::flatten_page`](crate::opendoc::Document::flatten_page).
 
 mod annot;
+mod color;
+mod function;
 mod image;
 mod scan;
 mod stroke;
 mod text;
 
-use super::page::{
-    Budget, Path, Point, cmyk_color, display_turn, gray_color, raster_size, rect_op, rgb_color,
-};
+use super::page::{Budget, Path, Point, display_turn, raster_size, rect_op};
 use crate::content::{BBox, IDENTITY, Kind, Lexer, MAX_NATIVE_DEPTH, Matrix, Token};
 use crate::error::{Error, Result};
 use crate::image::{Rect, Rgba};
 use crate::limits::{Limits, check, check_cancel};
 use crate::pdfdoc::{Dict, Doc, Object, StreamDict};
+use color::{Ink, Space};
 use pdf::{Held, Mem};
 use scan::{Clip, scan, snap};
 use std::collections::HashMap;
@@ -137,56 +138,6 @@ impl Meter<'_> {
     /// of every key.
     fn search(&mut self, dict: &Dict) -> Result<()> {
         self.charge(dict.0.keys().map(|k| k.len() as i64 + 1).sum())
-    }
-}
-
-/// The colour spaces that are drawn.
-#[derive(Clone, Copy, PartialEq)]
-enum Space {
-    Gray,
-    Rgb,
-    Cmyk,
-}
-
-fn device_space(name: &[u8]) -> Option<Space> {
-    match name {
-        b"DeviceGray" => Some(Space::Gray),
-        b"DeviceRGB" => Some(Space::Rgb),
-        b"DeviceCMYK" => Some(Space::Cmyk),
-        _ => None,
-    }
-}
-
-/// A current colour.
-#[derive(Clone, Copy)]
-struct Ink {
-    space: Space,
-    rgba: [u8; 4],
-}
-
-impl Ink {
-    /// The initial colour of `space`, black in all three (ISO 32000-1 8.6.8).
-    fn initial(space: Space) -> Ink {
-        Ink {
-            space,
-            rgba: [0, 0, 0, 255],
-        }
-    }
-
-    /// The colour at `alpha`.
-    fn under(self, alpha: u8) -> [u8; 4] {
-        let [r, g, b, _] = self.rgba;
-        [r, g, b, alpha]
-    }
-
-    /// The colour the operands of a colour operator name in `space`.
-    fn of(space: Space, ops: &[Token<'_>]) -> Flow<Ink> {
-        let rgba = match space {
-            Space::Gray => gray_color(&numbers::<1>(ops)?),
-            Space::Rgb => rgb_color(&numbers::<3>(ops)?),
-            Space::Cmyk => cmyk_color(&numbers::<4>(ops)?),
-        };
-        Ok(Ink { space, rgba })
     }
 }
 
@@ -317,10 +268,10 @@ fn draw(d: &mut Doc, page: usize, dpi: f64, cancel: &AtomicBool) -> Flow<Flat> {
 
     let s = p.user_unit * dpi / 72.0;
     let ctm = Matrix([s, 0.0, 0.0, -s, -b.llx * s, b.ury * s]).mul(&display_turn(turn, fw, fh));
-    let black = Ink::initial(Space::Gray);
+    let black = Ink::black();
     let base = State {
         ctm: finite(ctm)?,
-        fill: black,
+        fill: black.clone(),
         stroke: black,
         pen: Pen::initial(),
         overprint: false,
@@ -337,6 +288,7 @@ fn draw(d: &mut Doc, page: usize, dpi: f64, cancel: &AtomicBool) -> Flow<Flat> {
         d,
         lim,
         path_held: mem.charge(0)?,
+        spaces_held: mem.hold(),
         stamps_held: mem.hold(),
         mem,
         meter: Meter {
@@ -348,6 +300,7 @@ fn draw(d: &mut Doc, page: usize, dpi: f64, cancel: &AtomicBool) -> Flow<Flat> {
         bends: Vec::new(),
         image,
         forms: 0,
+        spaces: HashMap::new(),
         fonts: HashMap::new(),
         font_bytes: 0,
         stamps: Vec::new(),
@@ -411,6 +364,9 @@ struct Raster<'a> {
     image: Rgba,
     /// Form XObjects drawn so far.
     forms: i64,
+    /// The colour spaces used so far, by object number.
+    spaces: HashMap<i64, Space>,
+    spaces_held: Held,
     /// The fonts used so far, by object number.
     fonts: HashMap<i64, Rc<Font>>,
     /// The font programs held, against `Limits::max_render_font_bytes`.
@@ -522,16 +478,28 @@ impl Raster<'_> {
                 }
 
                 // Colour.
-                b"g" => gs.fill = Ink::of(Space::Gray, &ops)?,
-                b"G" => gs.stroke = Ink::of(Space::Gray, &ops)?,
-                b"rg" => gs.fill = Ink::of(Space::Rgb, &ops)?,
-                b"RG" => gs.stroke = Ink::of(Space::Rgb, &ops)?,
-                b"k" => gs.fill = Ink::of(Space::Cmyk, &ops)?,
-                b"K" => gs.stroke = Ink::of(Space::Cmyk, &ops)?,
-                b"cs" => gs.fill = Ink::initial(self.space(name(&ops)?, scope)?),
-                b"CS" => gs.stroke = Ink::initial(self.space(name(&ops)?, scope)?),
-                b"sc" | b"scn" => gs.fill = Ink::of(gs.fill.space, &ops)?,
-                b"SC" | b"SCN" => gs.stroke = Ink::of(gs.stroke.space, &ops)?,
+                b"g" => gs.fill = Ink::of(Space::Gray, &ops, &mut self.meter)?,
+                b"G" => gs.stroke = Ink::of(Space::Gray, &ops, &mut self.meter)?,
+                b"rg" => gs.fill = Ink::of(Space::Rgb, &ops, &mut self.meter)?,
+                b"RG" => gs.stroke = Ink::of(Space::Rgb, &ops, &mut self.meter)?,
+                b"k" => gs.fill = Ink::of(Space::Cmyk, &ops, &mut self.meter)?,
+                b"K" => gs.stroke = Ink::of(Space::Cmyk, &ops, &mut self.meter)?,
+                b"cs" => {
+                    let space = self.named_space(name(&ops)?, scope)?;
+                    gs.fill = Ink::initial(space, &mut self.meter)?;
+                }
+                b"CS" => {
+                    let space = self.named_space(name(&ops)?, scope)?;
+                    gs.stroke = Ink::initial(space, &mut self.meter)?;
+                }
+                b"sc" | b"scn" => {
+                    let space = gs.fill.space.clone();
+                    gs.fill = Ink::of(space, &ops, &mut self.meter)?;
+                }
+                b"SC" | b"SCN" => {
+                    let space = gs.stroke.space.clone();
+                    gs.stroke = Ink::of(space, &ops, &mut self.meter)?;
+                }
 
                 // Path construction.
                 b"m" => {
@@ -708,24 +676,24 @@ impl Raster<'_> {
             if gs.stroke_alpha == 0 {
                 return refuse("constant-alpha");
             }
-            let brush = self.brush(gs.stroke, gs.stroke_alpha, gs)?;
+            let brush = self.brush(&gs.stroke, gs.stroke_alpha, gs)?;
             self.stroke(path, gs, brush)?;
             let rgba = gs.fill.under(gs.fill_alpha);
             return self.fill(path, even_odd, gs, Brush { rgba, ..brush });
         }
         if fills {
-            let brush = self.brush(gs.fill, gs.fill_alpha, gs)?;
+            let brush = self.brush(&gs.fill, gs.fill_alpha, gs)?;
             self.fill(path, even_odd, gs, brush)?;
         }
         if strokes {
-            let brush = self.brush(gs.stroke, gs.stroke_alpha, gs)?;
+            let brush = self.brush(&gs.stroke, gs.stroke_alpha, gs)?;
             self.stroke(path, gs, brush)?;
         }
         Ok(())
     }
 
     /// The brush for one paint in `ink` under `alpha`.
-    fn brush(&mut self, ink: Ink, alpha: u8, gs: &State) -> Flow<Brush> {
+    fn brush(&mut self, ink: &Ink, alpha: u8, gs: &State) -> Flow<Brush> {
         let rgba = ink.under(alpha);
         if alpha == u8::MAX {
             return Ok(Brush { rgba, stamp: 0 });
@@ -753,9 +721,9 @@ impl Raster<'_> {
 
     /// Paints the inside of `path`.
     fn fill(&mut self, path: &Path, even_odd: bool, gs: &State, brush: Brush) -> Flow<()> {
-        // Overprint keeps the inks below, which an RGB canvas has lost. Without CMYK it has no
+        // Overprint keeps the inks below, which an RGB canvas has lost. Without inks it has no
         // effect.
-        if gs.overprint && gs.fill.space == Space::Cmyk {
+        if gs.overprint && gs.fill.space.overprints() {
             return refuse("overprint");
         }
         let (image, stamps, clip) = (&mut self.image, &mut self.stamps, &gs.clip);
@@ -768,7 +736,7 @@ impl Raster<'_> {
     /// Paints the outline of `path`.
     fn stroke(&mut self, path: &Path, gs: &State, brush: Brush) -> Flow<()> {
         // As for a fill.
-        if gs.stroke_overprint && gs.stroke.space == Space::Cmyk {
+        if gs.stroke_overprint && gs.stroke.space.overprints() {
             return refuse("overprint");
         }
         let (image, stamps, clip) = (&mut self.image, &mut self.stamps, &gs.clip);
@@ -809,42 +777,6 @@ impl Raster<'_> {
         self.meter.charge(i64::try_from(size).unwrap_or(i64::MAX))?;
         let held = self.mem.charge(size)?;
         Ok((o, held))
-    }
-
-    /// Refuses a scope that redefines the device colour spaces (ISO 32000-1 8.6.5.6).
-    fn default_spaces(&mut self, scope: i64) -> Flow<()> {
-        for key in [&b"DefaultGray"[..], b"DefaultRGB", b"DefaultCMYK"] {
-            if self.lookup(scope, b"ColorSpace", key)?.is_some() {
-                return refuse("default-color-space");
-            }
-        }
-        Ok(())
-    }
-
-    /// The colour space the operand of `cs` or `CS` names.
-    fn space(&mut self, name: &[u8], scope: i64) -> Flow<Space> {
-        if let Some(s) = device_space(name) {
-            return Ok(s);
-        }
-        if name == b"Pattern" {
-            return refuse("pattern");
-        }
-        let raw = self.resource(scope, b"ColorSpace", name)?;
-        let (o, _held) = self.resolve(&raw)?;
-        // A device space is a name, alone or as the only element of an array.
-        let (family, alone) = match &o {
-            Object::Name(n) => (n.as_slice(), true),
-            Object::Array(a) => match a.as_slice() {
-                [Object::Name(n), rest @ ..] => (n.as_slice(), rest.is_empty()),
-                _ => return refuse("color-space"),
-            },
-            _ => return refuse("color-space"),
-        };
-        match device_space(family) {
-            Some(s) if alone => Ok(s),
-            _ if family == b"Pattern" => refuse("pattern"),
-            _ => refuse("color-space"),
-        }
     }
 
     /// Applies the graphics state parameter dictionary `name`. The list of keys is closed: one
@@ -994,8 +926,8 @@ impl Raster<'_> {
 
     /// `/Matrix` and `/BBox` of a form.
     fn form_box(&mut self, form: &Dict) -> Flow<(Matrix, [f64; 4])> {
-        let matrix = self.entry_numbers::<6>(form, b"Matrix")?;
-        match self.entry_numbers::<4>(form, b"BBox")? {
+        let matrix = self.entry_numbers::<6>(form, b"Matrix", "form")?;
+        match self.entry_numbers::<4>(form, b"BBox", "form")? {
             Some(bbox) => Ok((matrix.map_or(IDENTITY, Matrix), bbox)),
             None => refuse("form"),
         }
@@ -1065,9 +997,14 @@ impl Raster<'_> {
         Ok(())
     }
 
-    /// `dict[key]` as `N` numbers, `None` when absent. The array is charged, and its length
-    /// checked, before the elements are read.
-    fn entry_numbers<const N: usize>(&mut self, dict: &Dict, key: &[u8]) -> Flow<Option<[f64; N]>> {
+    /// `dict[key]` as `N` numbers, `None` when absent. Any other number of them refuses for `what`.
+    /// The array is charged, and its length checked, before the elements are read.
+    fn entry_numbers<const N: usize>(
+        &mut self,
+        dict: &Dict,
+        key: &[u8],
+        what: &'static str,
+    ) -> Flow<Option<[f64; N]>> {
         let raw = match dict.find(key) {
             None | Some(Object::Null) => return Ok(None),
             Some(o) => o,
@@ -1076,7 +1013,7 @@ impl Raster<'_> {
             return refuse("object");
         };
         if a.len() != N {
-            return refuse("form");
+            return refuse(what);
         }
         let mut out = [0.0; N];
         for (v, o) in out.iter_mut().zip(&a) {

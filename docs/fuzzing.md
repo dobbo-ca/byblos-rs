@@ -41,6 +41,7 @@ build-and-inspect helper.
 | `open_document` | `opendoc::open_document`, then `info` and `page_raster` for every page up to the first 32 | the state a document keeps from page to page: the page index, the cumulative caps, the dropped page records |
 | `render` | `render_page::render_page`, page 1 at 128 px | |
 | `flatten` | `Document::flatten_page`, page 1 at 36 dpi | asserts the peak is under `max_alloc` + 64 MiB |
+| `pdf_function` | `Document::flatten_page` of a page that paints and draws an image in a DeviceN space; the first byte picks the number of colorants and the alternate space, the rest is the object of the tint transform | asserts the peak is under `max_alloc` + 64 MiB |
 | `optimize` | `optimize::optimize` with linearize and JPEG recompress (q75) on | |
 | `stamp` | `stamp::stamp_text_layer` with a fixed one-word layer on pages 1 and 2 | a 2 s watchdog sets the cancel flag, as a defensive bound: a repaired xref can claim object number ~10^10, and pdf-go's writer walks `0..Size`; the pinned pdf-rs visits only the xref table's numbers |
 | `replace_images` | `inspect`, then `substitute::replace_images` for every substitutable image, as a 1x1 grey pixel | |
@@ -78,7 +79,8 @@ Seeds are `tests/fuzz/seeds/<target>/` (committed). Where they come from:
 | `xmp` | XMP packets from the corpus PDFs, and three by hand |
 | `provenance_json` | a record by hand, and edge cases |
 | `tounicode` | a CMap by hand |
-| `flatten` | PDFs by hand: fills, strokes, images, text in simple and in composite fonts, and annotations with alpha |
+| `flatten` | PDFs by hand: fills, strokes, images, text in simple and in composite fonts, annotations with alpha, and colour spaces |
+| `pdf_function` | functions of each type by hand, in the input layout of the target |
 | `sfnt` | the small fonts in `tests/data/sfnt` |
 | `cff`, `type1` | CFF programs from the corpus PDFs; a Type 1 program built by hand (raw and PFB) |
 | `inspect`, `extract`, `open_document`, `render`, `optimize`, `stamp`, `replace_images`, `provenance` | PDFs of at most 120 KB from `tests/data/real`, `straighten` and `encrypt-census` (`stamp` etc. start from `test.pdf`; `stamp` and `build_from_pages` also from the multi-page `bookletTestA6.pdf` and `zineTest.pdf`, because both targets ask for page 2) |
@@ -86,7 +88,7 @@ Seeds are `tests/fuzz/seeds/<target>/` (committed). Where they come from:
 The image also builds `tests/fuzz/seeds/data` from the small inputs in `tests/data` and a sample
 of the oracle's `-gen` output. `fuzz.yml` adds it as a seed dir to every target that reads a file
 (all but `go_sort`, `content_lexer`, `content_walk`, `jbig2_roundtrip`, `build_pdf`, `pixels`,
-`provenance_json`, `xmp` and `tounicode`).
+`provenance_json`, `xmp`, `tounicode` and `pdf_function`).
 
 ## Running in CI
 

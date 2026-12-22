@@ -121,6 +121,54 @@ const FIXTURES: &[(&str, &str)] = &[
     // 240 samples on 75 pixels.
     ("image-downscaled", "q 36 0 0 36 54 54 cm /BIG Do Q"),
     ("image-flate", "q 120 0 0 120 12 12 cm /FL Do Q"),
+    ("image-separation", "q 120 0 0 120 12 12 cm /SPOT Do Q"),
+    ("image-lab", "q 120 0 0 120 12 12 cm /LAB Do Q"),
+    (
+        "image-devicen",
+        "q 120 0 0 120 12 12 cm BI /W 2 /H 2 /CS /MIX /BPC 8 /F /AHx \
+         ID ff00 00ff 8080 ff80> EI Q",
+    ),
+    // The colour spaces are those of `color_spaces`, each function type among them.
+    (
+        "space-exponential",
+        "/TINT cs 0.2 sc 10 10 40 120 re f 0.6 sc 55 10 40 120 re f \
+         1 sc 100 10 40 120 re f",
+    ),
+    (
+        "space-sampled",
+        "/RAMP cs 0.25 sc 10 10 40 120 re f 0.5 sc 55 10 40 120 re f \
+         1 sc 100 10 40 120 re f",
+    ),
+    (
+        "space-stitching",
+        "/PARTS cs 0.25 sc 10 10 40 120 re f 0.5 sc 55 10 40 120 re f \
+         0.75 sc 100 10 40 120 re f",
+    ),
+    (
+        "space-calculator",
+        "/MIX cs 1 0 sc 10 10 40 120 re f 0.5 0.5 sc 55 10 40 120 re f \
+         0.2 1 sc 100 10 40 120 re f",
+    ),
+    (
+        "space-indexed",
+        "/INDEX cs 0 sc 10 10 40 120 re f 1 sc 55 10 40 120 re f \
+         2 sc 100 10 40 120 re f",
+    ),
+    (
+        "space-lab",
+        "/LAB cs 60 40 30 sc 10 10 40 120 re f 70 -40 40 sc 55 10 40 120 re f \
+         40 10 -50 sc 100 10 40 120 re f",
+    ),
+    (
+        "space-calgray",
+        "/CALGRAY cs 0.25 sc 10 10 40 120 re f 0.5 sc 55 10 40 120 re f \
+         0.75 sc 100 10 40 120 re f",
+    ),
+    (
+        "space-calrgb",
+        "/CALRGB cs 0.8 0.2 0.2 sc 10 10 40 120 re f 0.2 0.8 0.2 sc 55 10 40 120 re f \
+         0.4 0.4 0.9 sc 100 10 40 120 re f",
+    ),
     // The fonts are those of `fonts`. The glyphs are large, so that the edges, where the two scan
     // conversions differ, are a small part of a tile.
     (
@@ -696,6 +744,43 @@ fn composite_fonts(first: usize) -> (String, Vec<String>) {
     (names, objects)
 }
 
+/// From white to a blue.
+const TINT: &str = "[/Separation /Spot /DeviceRGB \
+                    << /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0 0.4 0.8] /N 1 >>]";
+
+const LAB: &str = "[/Lab << /WhitePoint [0.9642 1 0.8249] /Range [-128 127 -128 127] >>]";
+
+/// The entries of the `/ColorSpace` resources, and the functions they refer to. The first is
+/// object `first`.
+fn color_spaces(first: usize) -> (String, [String; 2]) {
+    let mix = first + 1;
+    // The gammas and primaries of the calibrated spaces are close to those of sRGB, because not
+    // every renderer looks at them.
+    let spaces = format!(
+        "/TINT {TINT} /LAB {LAB} /RAMP [/Separation /Spot /DeviceRGB {first} 0 R] \
+         /MIX [/DeviceN [/A /B] /DeviceRGB {mix} 0 R] \
+         /PARTS [/Separation /Spot /DeviceGray << /FunctionType 3 /Domain [0 1] /Functions \
+         [<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0.5] /N 1 >> \
+         << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0.8] /N 2 >>] \
+         /Bounds [0.5] /Encode [0 1 1 0] >>] \
+         /INDEX [/Indexed /DeviceRGB 2 <ff0000 00a000 0000ff>] \
+         /CALGRAY [/CalGray << /WhitePoint [0.9505 1 1.089] /Gamma 2.2 >>] \
+         /CALRGB [/CalRGB << /WhitePoint [0.9505 1 1.089] /Gamma [2.2 2.2 2.2] \
+         /Matrix [0.4124 0.2126 0.0193 0.3576 0.7152 0.1192 0.1805 0.0722 0.9505] >>]"
+    );
+    let ramp = stream(
+        "/FunctionType 0 /Domain [0 1] /Range [0 1 0 1 0 1] /Size [3] /BitsPerSample 8 \
+         /Filter /ASCIIHexDecode",
+        "ffffff ff8000 800000>",
+    );
+    // From a and b to 1 - a, (1 - a) (1 - b) and 1 - b.
+    let mix = stream(
+        "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1]",
+        "{ 1 exch sub exch 1 exch sub dup 2 index mul 3 -1 roll }",
+    );
+    (spaces, [ramp, mix])
+}
+
 /// An image XObject of `side` by `side`, its data in ASCIIHex before any of `filters`.
 fn image(side: usize, filters: &str, dict: &str, data: &[u8]) -> String {
     let dict = format!(
@@ -717,6 +802,14 @@ fn images() -> Vec<(&'static str, String)> {
     let blue = pack(8, 8, 3, |_, c| if c == 2 { 255 } else { 0 });
     let index = pack(8, 8, 1, |q, _| [0, 1, 2, 3][q]);
     let four = pack(8, 4, 1, |q, _| [0, 5, 10, 15][q]);
+    // Three colours of L*, a* and b*, and white.
+    let colors = [
+        [153, 168, 158],
+        [178, 88, 168],
+        [102, 138, 78],
+        [255, 128, 128],
+    ];
+    let lab = pack(8, 8, 3, |q, c| colors[q][c]);
     let big = pack(240, 8, 1, |q, _| [0, 80, 160, 255][q]);
     vec![
         // The soft mask of /SOFT, which names it by its number.
@@ -764,11 +857,29 @@ fn images() -> Vec<(&'static str, String)> {
         ),
         ("BIG", image(240, "", GRAY, &big)),
         ("FL", image(8, "/FlateDecode", RGB, &zlib(&rgb))),
+        (
+            "SPOT",
+            image(
+                8,
+                "",
+                &format!("/ColorSpace {TINT} /BitsPerComponent 8"),
+                &gray,
+            ),
+        ),
+        (
+            "LAB",
+            image(
+                8,
+                "",
+                &format!("/ColorSpace {LAB} /BitsPerComponent 8"),
+                &lab,
+            ),
+        ),
     ]
 }
 
 /// A one page document with `content`, the annotations `annots`, the form `/F0`, the images of
-/// `images` and the fonts of `fonts` and `composite_fonts`.
+/// `images`, the fonts of `fonts` and `composite_fonts` and the spaces of `color_spaces`.
 fn pdf(content: &str, annots: &str) -> Vec<u8> {
     let form = "/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Matrix [1 0 0 1 10 10]";
     let images = images();
@@ -802,19 +913,22 @@ fn pdf(content: &str, annots: &str) -> Vec<u8> {
     let (names, composite) = composite_fonts(6 + images.len() + font_objects.len());
     font_names += &names;
     font_objects.extend(composite);
+    let (spaces, functions) = color_spaces(6 + images.len() + font_objects.len());
     let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
         format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {SIDE} {SIDE}] /Annots [{annots}] \
              /Resources << /XObject << {resources} >> /Font << {font_names} >> \
-             /ExtGState << /HALF << /ca 0.5 /CA 0.5 >> >> >> /Contents 4 0 R >>"
+             /ExtGState << /HALF << /ca 0.5 /CA 0.5 >> >> /ColorSpace << {spaces} >> >> \
+             /Contents 4 0 R >>"
         ),
         stream("", content),
         stream(form, FORM),
     ];
     objects.extend(images.into_iter().map(|(_, object)| object));
     objects.extend(font_objects);
+    objects.extend(functions);
     let mut out = "%PDF-1.7\n".to_string();
     let mut xref = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
     for (i, object) in objects.iter().enumerate() {

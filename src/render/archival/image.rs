@@ -9,6 +9,8 @@
 //!
 //! An image is decoded each time it is drawn. `Limits::max_raster_work` bounds the repeats.
 
+use super::color::device_space;
+use super::function::MAX_VALUES;
 use super::*;
 use crate::dct;
 use crate::extract::decode_dct;
@@ -20,14 +22,14 @@ use pdf::filter::gojpeg::{self, GoImage};
 use pdf::filter::{
     ASCII_HEX, ASCII85, CCITT_FAX, DCT, FLATE, JBIG2, JPX, LZW, Parms, RUN_LENGTH, new_filter,
 };
-use pdf::object::string::{hex_decode, hex_encode, unescape};
+use pdf::object::string::hex_encode;
 use pdf::object::{PdfFilter, StreamDict};
 
 /// How far, in pixels, an edge of an image may lean and still count as upright.
 const LEAN: f64 = 1.0 / 16.0;
 
 /// Bytes past the last sample that are let through: writers add line ends and padding.
-const TRAILING_BYTES: usize = 1 << 16;
+pub(super) const TRAILING_BYTES: usize = 1 << 16;
 
 /// What each dictionary and region of a JBIG2 image is charged for besides what it decodes: the
 /// contexts of its arithmetic decoder.
@@ -91,29 +93,14 @@ fn max_index(bits: usize) -> usize {
 enum Colors {
     /// One component: the colour of each value.
     Table(Vec<[u8; 3]>),
-    /// Three or four: what `/Decode` makes of each value of each component.
-    Levels(Space, Vec<Vec<f64>>),
-}
-
-/// A palette, for `/Indexed`.
-type Palette = Vec<[u8; 3]>;
-
-fn components(space: Space) -> usize {
-    match space {
-        Space::Gray => 1,
-        Space::Rgb => 3,
-        Space::Cmyk => 4,
-    }
-}
-
-/// The colour of the components `v`, 0 to 1, in `space`.
-fn color(space: Space, v: &[f64]) -> [u8; 3] {
-    let [r, g, b, _] = match space {
-        Space::Gray => gray_color(v),
-        Space::Rgb => rgb_color(v),
-        Space::Cmyk => cmyk_color(v),
-    };
-    [r, g, b]
+    /// More: what each value of each component stands for.
+    // ponytail: the colour of every sample read is worked out anew, which for DeviceN is a run of
+    // its function. A table of the colours met would help an image of few of them.
+    Levels {
+        space: Space,
+        levels: Vec<Vec<f64>>,
+        _held: Held,
+    },
 }
 
 /// The samples that fall on one column or row of pixels, with the part of the first and of the last
@@ -272,13 +259,13 @@ impl Grid {
         }
     }
 
-    /// Calls `f` with the column, the row and the weight of each sample on the pixel, each row
-    /// charged first.
+    /// Calls `f` with the meter and the column, the row and the weight of each sample on the pixel.
+    /// Each row is charged first.
     fn each(
         &self,
         (x, y): (i64, i64),
         meter: &mut Meter<'_>,
-        mut f: impl FnMut(usize, usize, f64),
+        mut f: impl FnMut(&mut Meter<'_>, usize, usize, f64) -> Flow<()>,
     ) -> Flow<()> {
         match self {
             Grid::Upright {
@@ -305,7 +292,7 @@ impl Grid {
                     meter.charge((across.last - across.first) as i64 + 1)?;
                     let weight = down.weight(r);
                     for c in across.first..=across.last {
-                        f(c, r, weight * across.weight(c));
+                        f(meter, c, r, weight * across.weight(c))?;
                     }
                 }
             }
@@ -332,13 +319,13 @@ impl Grid {
                         let (px, py) = to_page.apply(c as f64 + 0.5, r as f64 + 0.5);
                         if (px.floor(), py.floor()) == (x as f64, y as f64) {
                             any = true;
-                            f(c, r, 1.0);
+                            f(meter, c, r, 1.0)?;
                         }
                     }
                 }
                 if !any {
                     let near = |v: f64, n: usize| (v.max(0.0) as usize).min(n - 1);
-                    f(near(cx, *w), near(cy, *h), 1.0);
+                    f(meter, near(cx, *w), near(cy, *h), 1.0)?;
                 }
             }
         }
@@ -352,13 +339,15 @@ struct Layer {
     colors: Colors,
     /// A sample of black marks its pixel.
     ink: bool,
+    /// The colour space names colorants.
+    spot: bool,
     /// The range of each component that is not painted: a colour key mask.
     key: Option<Vec<(u32, u32)>>,
     grid: Grid,
 }
 
 impl Layer {
-    fn color(&self, x: usize, y: usize) -> [u8; 3] {
+    fn color(&self, x: usize, y: usize, meter: &mut Meter<'_>) -> Flow<[u8; 3]> {
         let index = |c: usize| {
             let v = self.samples.get(x, y, c) as usize;
             if self.samples.bits == 16 {
@@ -368,13 +357,13 @@ impl Layer {
             }
         };
         match &self.colors {
-            Colors::Table(t) => t.get(index(0)).copied().unwrap_or_default(),
-            Colors::Levels(space, levels) => {
-                let mut v = [0.0; 4];
+            Colors::Table(t) => Ok(t.get(index(0)).copied().unwrap_or_default()),
+            Colors::Levels { space, levels, .. } => {
+                let mut v = [0.0; MAX_VALUES];
                 for (c, (v, level)) in v.iter_mut().zip(levels).enumerate() {
                     *v = level.get(index(c)).copied().unwrap_or(0.0);
                 }
-                color(*space, &v[..components(*space)])
+                space.color(&v[..levels.len()], meter)
             }
         }
     }
@@ -394,16 +383,17 @@ impl Layer {
     fn pixel(&self, at: (i64, i64), meter: &mut Meter<'_>) -> Flow<Option<[u8; 3]>> {
         let mut black = false;
         let (mut sum, mut total) = ([0.0; 3], 0.0);
-        self.grid.each(at, meter, |x, y, weight| {
+        self.grid.each(at, meter, |meter, x, y, weight| {
             if self.keyed(x, y) {
-                return;
+                return Ok(());
             }
-            let rgb = self.color(x, y);
+            let rgb = self.color(x, y, meter)?;
             black |= rgb == [0; 3];
             for (sum, v) in sum.iter_mut().zip(rgb) {
                 *sum += weight * f64::from(v);
             }
             total += weight;
+            Ok(())
         })?;
         Ok(if total == 0.0 {
             None
@@ -499,7 +489,7 @@ impl Raster<'_> {
         let stencil = self.d.strict_bool(&sd.dict, b"ImageMask")?;
         let stencil = stencil.unwrap_or(false);
         // As for a fill.
-        if stencil && gs.overprint && gs.fill.space == Space::Cmyk {
+        if stencil && gs.overprint && gs.fill.space.overprints() {
             return refuse("overprint");
         }
 
@@ -529,6 +519,10 @@ impl Raster<'_> {
             mask = Some((layer, Role::Stencil));
         } else {
             let mut layer = self.layer(sd, Role::Picture, &place, inline)?;
+            // An image of CMYK has a value for each of its inks, so nothing is kept below it.
+            if gs.overprint && layer.spot {
+                return refuse("overprint");
+            }
             if let Some((key, _held)) = key {
                 self.set_color_key(&mut layer, &key)?;
             }
@@ -600,7 +594,7 @@ impl Raster<'_> {
     fn set_color_key(&mut self, layer: &mut Layer, key: &[Object]) -> Flow<()> {
         let n = match &layer.colors {
             Colors::Table(_) => 1,
-            Colors::Levels(space, _) => components(*space),
+            Colors::Levels { levels, .. } => levels.len(),
         };
         let key = self.array_of(key, 2 * n)?;
         let mut ranges = Vec::new();
@@ -755,31 +749,25 @@ impl Raster<'_> {
         }
         let bits = bits as usize;
 
-        let (space, palette) = if role == Role::Stencil {
-            (Space::Gray, None)
-        } else {
-            match self.entry(&sd.dict, b"ColorSpace")? {
-                None => return refuse("image"),
-                Some((o, _held)) => self.image_space(&o)?,
-            }
+        let space = match sd.dict.find(b"ColorSpace") {
+            _ if role == Role::Stencil => Space::Gray,
+            None | Some(Object::Null) => return refuse("image"),
+            Some(o) => self.space(o)?,
         };
-        if palette.is_some() && bits == 16 {
+        if matches!(space, Space::Indexed(_)) && bits == 16 {
             return refuse("image");
         }
-        if role == Role::Soft && (space != Space::Gray || palette.is_some()) {
+        if role == Role::Soft && !matches!(space, Space::Gray) {
             return refuse("color-space");
         }
-        let n = if palette.is_some() {
-            1
-        } else {
-            components(space)
-        };
+        let n = space.components();
         let decode = match self.entry(&sd.dict, b"Decode")? {
             None => None,
             Some((Object::Array(a), _held)) => Some(self.array_of(&a, 2 * n)?),
             Some(_) => return refuse("image"),
         };
-        let colors = sample_colors(space, palette.as_deref(), decode.as_deref(), bits);
+        let spot = space.is_spot();
+        let colors = self.colors(space, decode.as_deref(), bits)?;
         let ink = role != Role::Soft && bits == 1 && is_black_and_white(&colors);
         // One that paints everywhere or nowhere has a damaged /Decode.
         if role == Role::Stencil && !ink {
@@ -792,110 +780,53 @@ impl Raster<'_> {
             samples,
             colors,
             ink,
+            spot,
             key: None,
             grid,
         })
     }
 
-    /// The colour space of an image, with the palette of an indexed one.
-    fn image_space(&mut self, o: &Object) -> Flow<(Space, Option<Palette>)> {
-        let Object::Array(a) = o else {
-            return Ok((self.base_space(o)?, None));
-        };
-        let [Object::Name(family), base, last, table] = a.as_slice() else {
-            return Ok((self.base_space(o)?, None));
-        };
-        if family != b"Indexed" {
-            return refuse("color-space");
-        }
-        let (base, _held) = self.resolve(base)?;
-        let space = self.base_space(&base)?;
-        let last = self.number(last)?;
-        if !(0.0..=255.0).contains(&last) || last.fract() != 0.0 {
-            return refuse("color-space");
-        }
-        let (table, held) = self.resolve(table)?;
-        let _copy = self.mem.charge(held.bytes())?;
-        let table = match table {
-            Object::String(s) => Bytes::new(unescape(&s), 0, None),
-            Object::Hex(s) => Bytes::new(hex_decode(&s)?, 0, None),
-            Object::Stream(mut sd) => match self.data(&mut sd, TRAILING_BYTES as i64)? {
-                (data, None) => data,
-                _ => return refuse("color-space"),
-            },
-            _ => return refuse("color-space"),
-        };
-        let n = components(space);
-        let entries = table.chunks_exact(n).take(last as usize + 1);
-        let colors: Palette = entries
-            .map(|v| {
-                let mut c = [0.0; 4];
-                for (c, v) in c.iter_mut().zip(v) {
-                    *c = f64::from(*v) / 255.0;
-                }
-                color(space, &c[..n])
-            })
-            .collect();
-        if colors.len() != last as usize + 1 {
-            return refuse("color-space");
-        }
-        Ok((space, Some(colors)))
-    }
-
-    /// A colour space that is not indexed: a device space, or an ICC profile, which is taken for
-    /// the device space with as many components.
-    fn base_space(&mut self, o: &Object) -> Flow<Space> {
-        let (family, rest): (&[u8], &[Object]) = match o {
-            Object::Name(n) => (n, &[]),
-            Object::Array(a) => match a.as_slice() {
-                [Object::Name(n), rest @ ..] => (n, rest),
-                _ => return refuse("color-space"),
-            },
-            _ => return refuse("color-space"),
-        };
-        match (family, rest) {
-            (b"ICCBased", [profile]) => self.profile_space(profile),
-            (b"Pattern", _) => refuse("pattern"),
-            (name, []) => device_space(name).map_or_else(|| refuse("color-space"), Ok),
-            _ => refuse("color-space"),
-        }
-    }
-
-    fn profile_space(&mut self, profile: &Object) -> Flow<Space> {
-        let (Object::Stream(sd), _held) = self.resolve(profile)? else {
-            return refuse("color-space");
-        };
-        let space = match self.d.strict_int(&sd.dict, b"N")? {
-            Some(1) => Space::Gray,
-            Some(3) => Space::Rgb,
-            Some(4) => Space::Cmyk,
-            _ => return refuse("color-space"),
-        };
-        // A profile of Lab has three components too. It has another range, or says so here.
-        if let Some((range, _held)) = self.entry(&sd.dict, b"Range")? {
-            let Object::Array(range) = range else {
-                return refuse("color-space");
+    /// The colours of samples of `bits` bits in `space`.
+    fn colors(&mut self, space: Space, decode: Option<&[f64]>, bits: usize) -> Flow<Colors> {
+        let (n, max) = (space.components(), max_index(bits));
+        // What the value `v` of component `c` stands for (ISO 32000-1 8.9.5.2).
+        let level = |c: usize, v: usize| {
+            let (lo, hi) = match (decode, &space) {
+                (Some(d), _) => (d[2 * c], d[2 * c + 1]),
+                (None, Space::Indexed(_)) => (0.0, max as f64),
+                (None, space) => space.bounds(c),
             };
-            let range = self.array_of(&range, 2 * components(space))?;
-            if range.as_chunks::<2>().0.iter().any(|r| *r != [0.0, 1.0]) {
-                return refuse("color-space");
-            }
+            lo + v as f64 * (hi - lo) / max as f64
+        };
+        if n == 1 {
+            let color = |v| space.color(&[level(0, v)], &mut self.meter);
+            let table: Flow<Vec<[u8; 3]>> = (0..=max).map(color).collect();
+            return Ok(Colors::Table(table?));
         }
-        if let Some((Object::Array(a), _held)) = self.entry(&sd.dict, b"Alternate")?
-            && matches!(a.first(), Some(Object::Name(n)) if n == b"Lab")
-        {
-            return refuse("color-space");
-        }
-        Ok(space)
+        let bytes = n * (max + 1) * size_of::<f64>();
+        let held = self.mem.charge(bytes as u64)?;
+        let levels = |c| (0..=max).map(|v| level(c, v)).collect();
+        let levels = (0..n).map(levels).collect();
+        Ok(Colors::Levels {
+            space,
+            levels,
+            _held: held,
+        })
     }
 
-    /// The data of `sd`, of at most `cap` bytes, and its codec if it has one.
-    fn data(&mut self, sd: &mut StreamDict, cap: i64) -> Flow<(Bytes, Option<PdfFilter>)> {
+    /// The data of `sd`, of at most `cap` bytes, and its codec if it has one. It is refused for
+    /// `what` when it is damaged.
+    pub(super) fn data(
+        &mut self,
+        sd: &mut StreamDict,
+        cap: i64,
+        what: &'static str,
+    ) -> Flow<(Bytes, Option<PdfFilter>)> {
         let meter = &mut self.meter;
         let cancel = meter.cancel;
         let mut charge = |n: usize| meter.charge(n as i64);
         let got = self.d.strict_image_data(sd, cap, &mut charge, cancel);
-        got.map_err(|e| Stop::of(e, "image-data"))
+        got.map_err(|e| Stop::of(e, what))
     }
 
     /// Decodes the samples of an image of `w` by `h` with `n` components.
@@ -917,7 +848,7 @@ impl Raster<'_> {
         };
         self.meter.charge(size as i64)?;
         let plain = sd.filter_pipeline.is_empty();
-        let (data, codec) = self.data(sd, cap)?;
+        let (data, codec) = self.data(sd, cap, "image-data")?;
         // As for the filtered data of an inline image.
         if inline && plain && data.len() > size {
             let (_, rest) = data.split_at(size);
@@ -1071,7 +1002,7 @@ impl Raster<'_> {
             None => Bytes::new(Vec::new(), 0, None),
             Some((Object::Stream(mut sd), _held)) => {
                 let cap = self.lim.stream_bytes();
-                match self.data(&mut sd, cap)? {
+                match self.data(&mut sd, cap, "image-data")? {
                     (data, None) => data,
                     _ => return refuse("image-data"),
                 }
@@ -1118,42 +1049,6 @@ impl Raster<'_> {
     }
 }
 
-/// The colours of samples of `bits` bits in `space`, or in `palette` if there is one.
-fn sample_colors(
-    space: Space,
-    palette: Option<&[[u8; 3]]>,
-    decode: Option<&[f64]>,
-    bits: usize,
-) -> Colors {
-    let max = max_index(bits);
-    // What /Decode maps the value `v` of component `c` to (ISO 32000-1 8.9.5.2).
-    let level = |c: usize, v: usize| {
-        let (lo, hi) = match decode {
-            Some(d) => (d[2 * c], d[2 * c + 1]),
-            None if palette.is_some() => (0.0, max as f64),
-            None => (0.0, 1.0),
-        };
-        lo + v as f64 * (hi - lo) / max as f64
-    };
-    match palette {
-        Some(p) => {
-            let entry = |v| {
-                let i = level(0, v).round().max(0.0) as usize;
-                p[i.min(p.len() - 1)]
-            };
-            Colors::Table((0..=max).map(entry).collect())
-        }
-        None if space == Space::Gray => {
-            let gray = |v| color(space, &[level(0, v)]);
-            Colors::Table((0..=max).map(gray).collect())
-        }
-        None => {
-            let levels = |c| (0..=max).map(|v| level(c, v)).collect();
-            Colors::Levels(space, (0..components(space)).map(levels).collect())
-        }
-    }
-}
-
 fn is_black_and_white(colors: &Colors) -> bool {
     const BLACK: [u8; 3] = [0; 3];
     const WHITE: [u8; 3] = [255; 3];
@@ -1163,7 +1058,7 @@ fn is_black_and_white(colors: &Colors) -> bool {
     matches!(t.as_slice(), [BLACK, WHITE] | [WHITE, BLACK])
 }
 
-fn is_space(b: &u8) -> bool {
+pub(super) fn is_space(b: &u8) -> bool {
     matches!(b, 0 | b'\t' | b'\n' | 0x0c | b'\r' | b' ')
 }
 

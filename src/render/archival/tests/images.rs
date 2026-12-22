@@ -48,7 +48,7 @@ fn hex(data: &[u8]) -> Vec<u8> {
 }
 
 /// `codes` of `width` bits each, the highest bit first.
-fn pack(codes: &[u32], width: u32) -> Vec<u8> {
+pub(super) fn pack(codes: &[u32], width: u32) -> Vec<u8> {
     let bits = |code: &u32| {
         let code = *code;
         (0..width).rev().map(move |i| (code >> i) as u8 & 1)
@@ -562,7 +562,7 @@ fn images_that_cannot_be_drawn_are_refused() {
         (format!("{one} /ColorSpace [/Lab << >>]"), "color-space"),
         (
             format!("{one} /ColorSpace [/Separation /A /DeviceGray 6 0 R]"),
-            "color-space",
+            "function",
         ),
         (
             format!("{one} /ColorSpace [/ICCBased 6 0 R]"),
