@@ -242,8 +242,17 @@ fn a_soft_mask_has_the_matrix_and_the_clip_of_its_gs() {
         form(GRAY, steps),
         stream_obj(&format!("{image} /SMask 9 0 R"), &[0]),
         stream_obj(image, &[128]),
+        stream_obj(&format!("{image} /Mask 11 0 R"), &[128]),
+        stream_obj(
+            "/Subtype /Image /Width 2 /Height 1 /ImageMask true /BitsPerComponent 1",
+            &[0x40],
+        ),
+        stream_obj(
+            &format!("{} /Mask [0 0]", image.replace("/Width 1", "/Width 2")),
+            &[0, 128],
+        ),
     ];
-    let page_of = PAGE.replace("/X 5 0 R", "/X 5 0 R /SOFT 8 0 R");
+    let page_of = PAGE.replace("/X 5 0 R", "/X 5 0 R /SOFT 8 0 R /HARD 10 0 R /KEY 12 0 R");
     let draw = "200 0 0 100 0 0 cm";
     let cases = [
         (format!("/L gs {SQUARE}"), [0, 127, 255]),
@@ -262,6 +271,10 @@ fn a_soft_mask_has_the_matrix_and_the_clip_of_its_gs() {
         (format!("/L gs {draw} /X Do"), [0, 127, 255]),
         // The mask of an image overrides it.
         (format!("/L gs {draw} /SOFT Do"), [127; 3]),
+        // So does its explicit mask, which paints the left half,
+        (format!("/L gs {draw} /HARD Do"), [128, 128, 255]),
+        // and its colour key, which leaves the left half out.
+        (format!("/L gs {draw} /KEY Do"), [255, 255, 128]),
         // Set in the middle of a path.
         (
             "0 0 m 200 0 l /L gs 200 100 l 0 100 l h f".to_string(),

@@ -497,6 +497,7 @@ impl Raster<'_> {
         let mut key = None;
         let soft = self.entry(&sd.dict, b"SMask")?;
         let hard = self.entry(&sd.dict, b"Mask")?;
+        let own_mask = soft.is_some() || hard.is_some();
         let mut mask = match (soft, hard) {
             (None, None) => None,
             _ if stencil => return refuse("image"),
@@ -534,8 +535,9 @@ impl Raster<'_> {
         if gs.knockout && (soft || !gs.plain(gs.fill_alpha)) {
             return refuse("knockout-group");
         }
-        // The soft mask of an image overrides that of the graphics state (11.6.5.3).
-        let through = gs.mask.as_deref().filter(|_| !soft);
+        // A mask of the image, soft, explicit or colour key, overrides the soft mask of the
+        // graphics state (ISO 32000-1 11.6.4.3).
+        let through = gs.mask.as_deref().filter(|_| !own_mask);
 
         let [r, g, b, _] = gs.fill.rgba;
         let (x0, y0, x1, y1) = place.clip.bounds();

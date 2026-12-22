@@ -9,6 +9,9 @@
 //!
 //! How a soft mask is read (`Raster::mask_entry`) is ported from hayro-interpret (see NOTICE), and
 //! refuses what that leaves out.
+//!
+//! The luminosity of a mask is taken from the sRGB pixels also for a CalGray or CalRGB mask group,
+//! which 11.5.3 would compute from Y. This is deliberate: it matches common renderers.
 
 use super::blend::{Blend, both, lum, mix, times, unmix};
 use super::*;

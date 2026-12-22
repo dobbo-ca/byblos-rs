@@ -252,9 +252,20 @@ const FIXTURES: &[(&str, &str)] = &[
          /Difference gs 12 72 120 24 re f /Exclusion gs 12 42 120 24 re f",
     ),
     (
-        "blend-colour",
-        "/BARS Do 0.3 0.5 0.6 rg /Hue gs 12 102 120 24 re f /Saturation gs 12 72 120 24 re f \
-         /Color gs 12 42 120 24 re f /Luminosity gs 12 12 120 24 re f",
+        "blend-hue",
+        "/BARS Do 0.3 0.5 0.6 rg /Hue gs 12 72 120 24 re f",
+    ),
+    (
+        "blend-saturation",
+        "/BARS Do 0.3 0.5 0.6 rg /Saturation gs 12 72 120 24 re f",
+    ),
+    (
+        "blend-color",
+        "/BARS Do 0.3 0.5 0.6 rg /Color gs 12 72 120 24 re f",
+    ),
+    (
+        "blend-luminosity",
+        "/BARS Do 0.3 0.5 0.6 rg /Luminosity gs 12 72 120 24 re f",
     ),
     ("group-half", "/BARS Do /HALF gs /PAIR Do"),
     ("group-multiply", "/BARS Do /Multiply gs /PAIR Do"),
