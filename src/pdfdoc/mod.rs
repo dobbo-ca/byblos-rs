@@ -18,6 +18,7 @@
 //! | `properties` | `properties.go` | [`read_properties`], [`write_properties`] |
 //! | `annots`, `buildpages`, `deterministic`, `linearize`, `optimize`, `selfwrite`, `straighten`, `text`, `write` | the Go files of the same names | filled by their own ports |
 //! | `textfont` | none | [`TextFont`]: codes, Unicode values and widths for text extraction |
+//! | `strict` | none | getters that refuse instead of answering empty, for a page renderer |
 //!
 //! The `Doc` interface of Go (`pdfdoc.go:264`) is the [`Doc`] struct: its write half
 //! (`replace_image`, `write`, `add_font_resource`, `append_content`, `wrap_content`) and
@@ -42,6 +43,7 @@ mod pageindex;
 pub mod properties;
 pub mod selfwrite;
 pub mod straighten;
+pub mod strict;
 pub mod text;
 pub mod textfont;
 pub mod write;
@@ -58,5 +60,9 @@ pub use linearize::{linearize, linearize_context};
 pub use optimize::optimize;
 pub use properties::{read_properties, write_properties, write_properties_at};
 pub use selfwrite::write_document;
+pub use strict::{StrictAnnot, StrictPage};
 pub use textfont::TextFont;
 pub use write::validate;
+
+/// The pdf-rs object types the `strict` getters speak in.
+pub use pdf::object::{Array, Dict, Object, StreamDict};

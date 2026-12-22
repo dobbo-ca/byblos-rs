@@ -70,7 +70,7 @@ const DEFAULT_PAGE_HEIGHT_PT: f64 = 792.0;
 const MAX_CID_WIDTH_ENTRIES: i64 = 65536;
 
 /// The bytes charged for the window of the DEFLATE reader that [`Doc::repair_trailer`] runs.
-const INFLATE_WINDOW_BYTES: u64 = 1 << 20;
+pub(crate) const INFLATE_WINDOW_BYTES: u64 = 1 << 20;
 
 /// `colorSpaceFamilies` is every colour-space family name the PDF spec defines, lower-cased. A
 /// name outside it is document data and never reaches a refusal reason.
@@ -1255,7 +1255,7 @@ impl Doc {
     }
 
     /// A copy of `c` for a form's walk, charged to the ledger until the next page.
-    fn stream_of(&mut self, c: &[u8]) -> Result<content::Stream> {
+    pub(crate) fn stream_of(&mut self, c: &[u8]) -> Result<content::Stream> {
         let held = self.ctx.xref.mem().charge(c.len() as u64)?;
         let mut v = Vec::new();
         v.try_reserve_exact(c.len())?;

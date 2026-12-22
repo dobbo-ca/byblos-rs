@@ -40,6 +40,10 @@ pub struct Token<'a> {
     /// For an `alias` string, the offset of `text` in the source buffer (0 otherwise). It lets
     /// the walker share the stream's buffer instead of copying the string.
     pub at: usize,
+    /// For [`Kind::InlineImage`], the bytes between `BI` and `ID` (empty otherwise).
+    pub dict: &'a [u8],
+    /// For [`Kind::InlineImage`], the sample data, still encoded (empty otherwise).
+    pub data: &'a [u8],
 }
 
 impl<'a> Token<'a> {
@@ -400,8 +404,8 @@ impl<'a> Lexer<'a> {
         )))
     }
 
-    /// Consumes `BI ... ID <binary> EI` as a single token. The sample data is not decoded: the
-    /// walker only needs to know that an inline image is present. The payload is skipped
+    /// Consumes `BI ... ID <binary> EI` as a single token, whose `dict` and `data` hold the
+    /// dictionary and the sample data. The sample data is not decoded. The payload is skipped
     /// verbatim because it may contain any byte sequence, including text that looks like
     /// operators.
     ///
@@ -410,6 +414,7 @@ impl<'a> Lexer<'a> {
     /// but requires no whitespace in between, so searching for a whitespace-preceded EI both
     /// misses real terminators and stops at false ones inside the samples.
     fn inline_image(&mut self, start: usize) -> Result<Token<'a>> {
+        let src = self.src;
         let dict = self.pos;
         if !self.seek_keyword(b"ID") {
             return Err(Error::Malformed(format!(
@@ -420,7 +425,15 @@ impl<'a> Lexer<'a> {
         if self.byte(self.pos).is_some_and(is_white) {
             self.pos += 1; // exactly one whitespace byte separates ID from the samples
         }
-        let hdr = parse_inline_dict(self.src.get(dict..id).unwrap_or_default());
+        let dict = src.get(dict..id).unwrap_or_default();
+        let data = self.pos;
+        let image = |end: usize| Token {
+            kind: Kind::InlineImage,
+            dict,
+            data: src.get(data..end).unwrap_or_default(),
+            ..Token::default()
+        };
+        let hdr = parse_inline_dict(dict);
         if let Some(n) = hdr.data_len() {
             // EI must sit exactly at the computed end. Anything else means the dictionary and
             // the payload disagree, and the search is the better guess.
@@ -430,7 +443,7 @@ impl<'a> Lexer<'a> {
                 && self.byte(e + 1) == Some(b'I')
             {
                 self.pos = e + 2;
-                return Ok(Token::of(Kind::InlineImage));
+                return Ok(image(e));
             }
         }
         if !hdr.eod.is_empty() {
@@ -438,13 +451,14 @@ impl<'a> Lexer<'a> {
             // there, or the search takes over.
             let rest = self.src.get(self.pos..).unwrap_or_default();
             if let Some(i) = find(rest, hdr.eod) {
-                let mut end = self.pos + i + hdr.eod.len();
+                let data_end = self.pos + i + hdr.eod.len();
+                let mut end = data_end;
                 while self.byte(end).is_some_and(is_white) {
                     end += 1;
                 }
                 if self.byte(end) == Some(b'E') && self.byte(end + 1) == Some(b'I') {
                     self.pos = end + 2;
-                    return Ok(Token::of(Kind::InlineImage));
+                    return Ok(image(data_end));
                 }
             }
         }
@@ -459,7 +473,8 @@ impl<'a> Lexer<'a> {
                         .is_some_and(|c| is_white(c) || is_delim(c)))
             {
                 self.pos += 2;
-                return Ok(Token::of(Kind::InlineImage));
+                // The whitespace before EI is not sample data.
+                return Ok(image(self.pos - 3));
             }
             self.pos += 1;
         }
