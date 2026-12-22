@@ -39,6 +39,7 @@
 
 use super::limits::{image_decode_bytes, is_limit, objects_in};
 use super::pageindex::PageIndex;
+use super::textfont::TextCache;
 use crate::content::{self, BBox, Env, IDENTITY, XObject};
 use crate::dct;
 use crate::error::{Error, Result};
@@ -232,6 +233,8 @@ pub struct Doc {
     pub(crate) adopted_held: Option<Held>,
     /// `RenderFont` results, keyed like `images`. `None` is a font that did not resolve.
     font_cache: BTreeMap<i64, Option<RenderFont>>,
+    /// What [`Doc::text_font`] keeps.
+    pub(crate) text: TextCache,
     /// `numberArray` results for indirect arrays, keyed by object number.
     pub(crate) num_arrays: BTreeMap<i64, Option<Arc<[f64]>>>,
 
@@ -664,6 +667,7 @@ impl Doc {
             res_adopters: Vec::new(),
             adopted_held: None,
             font_cache: BTreeMap::new(),
+            text: TextCache::default(),
             num_arrays: BTreeMap::new(),
             lim: *lim,
             page_bytes: 0,
@@ -1263,7 +1267,12 @@ impl Doc {
     /// `lookupResource` walks the scope chain so a form that declares only `/Font` still
     /// resolves images through its parent. `category` is a resource dictionary key: `XObject`,
     /// `ExtGState`.
-    fn lookup_resource(&mut self, sc: i64, category: &[u8], name: &[u8]) -> Option<Object> {
+    pub(crate) fn lookup_resource(
+        &mut self,
+        sc: i64,
+        category: &[u8],
+        name: &[u8],
+    ) -> Option<Object> {
         let mut i = sc;
         while i >= 0 {
             let idx = usize::try_from(i).ok()?;
@@ -1460,7 +1469,7 @@ impl Doc {
 
     /// `identify` returns a stable id for an XObject: its PDF object number when it is an
     /// indirect reference, and a negative synthetic id otherwise.
-    fn identify(&mut self, o: &Object) -> i64 {
+    pub(crate) fn identify(&mut self, o: &Object) -> i64 {
         if let Object::Ref(r) = o {
             return r.num;
         }
@@ -2093,7 +2102,7 @@ impl Doc {
     /// O(N*65536) time for O(1) input growth. `budget` is decremented once per CID visited, by
     /// either form, so total work across the whole array is capped regardless of how many times
     /// a range repeats.
-    fn cid_widths(&mut self, dict: &Dict) -> HashMap<u16, f64> {
+    pub(crate) fn cid_widths(&mut self, dict: &Dict) -> HashMap<u16, f64> {
         let mut out = HashMap::new();
         let arr = self.array_entry(dict, b"W");
         if arr.is_empty() {

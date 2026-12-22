@@ -209,3 +209,10 @@ path = "fuzz_targets/provenance.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "tounicode"
+path = "fuzz_targets/tounicode.rs"
+test = false
+doc = false
+bench = false

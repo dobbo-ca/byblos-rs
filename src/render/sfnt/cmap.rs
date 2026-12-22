@@ -46,6 +46,17 @@ pub(crate) fn mac_roman_encode(r: i32) -> Option<u8> {
         .map(|i| 0x80 + i as u8)
 }
 
+/// The rune of the Macintosh Roman byte `b`.
+pub(crate) fn mac_roman_decode(b: u8) -> char {
+    match b.checked_sub(0x80) {
+        None => char::from(b),
+        Some(i) => MAC_ROMAN_HIGH
+            .get(usize::from(i))
+            .and_then(|&r| char::from_u32(r))
+            .unwrap_or(char::REPLACEMENT_CHARACTER),
+    }
+}
+
 /// `platformEncodingWidth`: the number of bytes per character a Platform ID and Platform
 /// Specific ID assume; 0 for an unsupported pair.
 fn platform_encoding_width(pid: u16, psid: u16) -> i32 {

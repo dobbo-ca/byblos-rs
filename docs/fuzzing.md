@@ -45,6 +45,7 @@ build-and-inspect helper.
 | `replace_images` | `inspect`, then `substitute::replace_images` for every substitutable image, as a 1x1 grey pixel | |
 | `build_from_pages` | `editpages::build_from_pages` over one fuzzed source, pages 2 and 1; rotate and straighten from the last two bytes | |
 | `provenance` | `read_provenance` and `record_extraction` | |
+| `tounicode` | `text::cmap::CMap::parse`, then `lookup` and `code_len` of codes taken from the input | |
 
 Left out of scope.md section 7: nothing is dropped; `stamp`, `replace_images`, `build_from_pages` and `provenance` cover the untrusted-PDF entry points beyond it. `xmp` fuzzes the public `go::xml::Decoder` and
 reaches the XMP rule (`xmp_normal`, private to `embed`) through `exif_orientation`. The `render`
@@ -75,6 +76,7 @@ Seeds are `tests/fuzz/seeds/<target>/` (committed). Where they come from:
 | `transcode_png`, `image_decode` | the img2pdf PNGs and the `tests/data/png` files (and for `image_decode` JPEG and TIFF); `transcode_png` also `go-*`, rebuilt from Go's `FuzzPNGTranscode` specs (same dimensions, depth, interlace, PLTE/tRNS; filter 0 throughout) |
 | `xmp` | XMP packets from the corpus PDFs, and three by hand |
 | `provenance_json` | a record by hand, and edge cases |
+| `tounicode` | a CMap by hand |
 | `sfnt` | the small fonts in `tests/data/sfnt` |
 | `cff`, `type1` | CFF programs from the corpus PDFs; a Type 1 program built by hand (raw and PFB) |
 | `inspect`, `extract`, `open_document`, `render`, `optimize`, `stamp`, `replace_images`, `provenance` | PDFs of at most 120 KB from `tests/data/real`, `straighten` and `encrypt-census` (`stamp` etc. start from `test.pdf`; `stamp` and `build_from_pages` also from the multi-page `bookletTestA6.pdf` and `zineTest.pdf`, because both targets ask for page 2) |
@@ -82,7 +84,7 @@ Seeds are `tests/fuzz/seeds/<target>/` (committed). Where they come from:
 The image also builds `tests/fuzz/seeds/data` from the small inputs in `tests/data` and a sample
 of the oracle's `-gen` output. `fuzz.yml` adds it as a seed dir to every target that reads a file
 (all but `go_sort`, `content_lexer`, `content_walk`, `jbig2_roundtrip`, `build_pdf`, `pixels`,
-`provenance_json` and `xmp`).
+`provenance_json`, `xmp` and `tounicode`).
 
 ## Running in CI
 

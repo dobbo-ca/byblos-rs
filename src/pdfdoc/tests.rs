@@ -1395,3 +1395,112 @@ fn corpus_page_whose_contents_decodes_to_nothing_is_blank() {
 fn corpus_open_malformed_returns_an_error() {
     assert!(open(&corpus("malformed"), &Limits::default(), &never()).is_err());
 }
+
+/// Object 5 is the font `/F`; `extra` starts at object 6.
+fn text_font_of(font: &str, extra: &[Vec<u8>]) -> Arc<TextFont> {
+    let mut objs = vec![font.as_bytes().to_vec()];
+    objs.extend_from_slice(extra);
+    let data = resource_pdf("/Font << /F 5 0 R >>", b"", &objs);
+    let mut d = open_default(&data);
+    let p = d.page(1).unwrap();
+    let (id, f) = d.text_font(p.scope, b"F", &never()).unwrap().unwrap();
+    assert_eq!(d.font(p.scope, b"F"), Some(id));
+    assert!(d.text_font(p.scope, b"Nope", &never()).unwrap().is_none());
+    assert!(d.err().is_none());
+    f
+}
+
+fn shown(f: &TextFont, mut bytes: &[u8]) -> String {
+    let mut out = String::new();
+    while let Some((code, n)) = f.next_code(bytes) {
+        if !f.unicode(code, &mut out) {
+            out.push('?');
+        }
+        bytes = &bytes[n..];
+    }
+    out
+}
+
+#[test]
+fn text_font_base_encodings_differences_and_widths() {
+    let f = text_font_of(
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        &[],
+    );
+    // StandardEncoding: 0x27 is quoteright and 0xE9 is Oslash.
+    assert_eq!(shown(&f, b"A'\xe9\x01"), "A\u{2019}\u{d8}?");
+    assert_eq!(f.advance(u32::from(b'A')), 0.667);
+
+    let f = text_font_of(
+        "<< /Type /Font /Subtype /TrueType /BaseFont /X /FontDescriptor << /Flags 4 >> \
+         /FirstChar 65 /Widths [700 800] >>",
+        &[],
+    );
+    assert_eq!(shown(&f, b"A\xe9"), "A\u{e9}");
+    assert_eq!((f.advance(66), f.advance(67)), (0.8, 0.0));
+
+    let f = text_font_of(
+        "<< /Type /Font /Subtype /Type1 /BaseFont /X /Encoding << /BaseEncoding \
+         /MacRomanEncoding /Differences [65 /afii10017 /f_i /g42] >> >>",
+        &[],
+    );
+    assert_eq!(shown(&f, b"ABCD\x8e"), "\u{410}fi?D\u{e9}");
+
+    let f = text_font_of(
+        "<< /Type /Font /Subtype /Type3 /FontMatrix [0.01 0 0 0.01 0 0] /FirstChar 65 \
+         /Widths [50] /Encoding << /Differences [65 /a] >> >>",
+        &[],
+    );
+    assert_eq!(shown(&f, b"A"), "a");
+    assert_eq!(f.advance(65), 0.5);
+}
+
+#[test]
+fn text_font_to_unicode_and_type0() {
+    let cmap = stream_obj(
+        "",
+        b"1 begincodespacerange <0000> <FFFF> endcodespacerange \
+          1 beginbfchar <0003> <00660069> endbfchar",
+    );
+    let font = "<< /Type /Font /Subtype /Type0 /BaseFont /X /Encoding /Identity-H \
+                /ToUnicode 6 0 R /DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 \
+                /DW 900 /W [3 [250]] >>] >>";
+    let f = text_font_of(font, &[cmap]);
+    assert_eq!(shown(&f, b"\x00\x03\x00\x04"), "fi?");
+    assert_eq!((f.advance(3), f.advance(4)), (0.25, 0.9));
+}
+
+#[test]
+fn text_font_reads_a_type1_builtin_encoding() {
+    let mut program = b"%!PS-AdobeFont-1.0\n/Encoding 256 array\ndup 65 /Omega put\n\
+                        readonly def\ncurrentfile eexec\n"
+        .to_vec();
+    program.extend_from_slice(&[0; 8]);
+    let f = text_font_of(
+        "<< /Type /Font /Subtype /Type1 /BaseFont /X /FontDescriptor << /Flags 4 \
+         /FontFile 6 0 R >> >>",
+        &[stream_obj("", &program)],
+    );
+    assert_eq!(shown(&f, b"AB"), "\u{2126}?");
+}
+
+#[test]
+fn text_font_zapf_dingbats_and_a_type1_encoding_without_names() {
+    let f = text_font_of(
+        "<< /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats >>",
+        &[],
+    );
+    assert_eq!(shown(&f, b"4"), "?");
+
+    // No space before the name: the scan reads no entry, so StandardEncoding applies.
+    let mut program = b"%!PS-AdobeFont-1.0\n/Encoding 256 array\ndup 65/Omega put\n\
+                        readonly def\ncurrentfile eexec\n"
+        .to_vec();
+    program.extend_from_slice(&[0; 8]);
+    let f = text_font_of(
+        "<< /Type /Font /Subtype /Type1 /BaseFont /X /FontDescriptor << /Flags 32 \
+         /FontFile 6 0 R >> >>",
+        &[stream_obj("", &program)],
+    );
+    assert_eq!(shown(&f, b"A"), "A");
+}

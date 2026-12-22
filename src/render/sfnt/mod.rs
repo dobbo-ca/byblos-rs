@@ -31,6 +31,8 @@ mod gpos;
 mod postscript;
 mod truetype;
 
+pub(crate) use cmap::mac_roman_decode;
+
 use crate::limits::Limits;
 use fixed::{Int26_6, Point26_6};
 use std::fmt;
