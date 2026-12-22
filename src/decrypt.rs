@@ -334,7 +334,10 @@ mod tests {
             Some(Object::Array(a)) if matches!(&a[..], [Object::Ref(r)] if *r == root)
         ));
 
+        // A new document: this one has no encryption dictionary any more.
+        let mut d = open(&fixture("owner-password-only"));
         let sd = first_stream(&mut d);
+        sd.dict.delete(b"DecodeParms");
         sd.filter_pipeline = [b"Crypt".as_slice(), b"FlateDecode"]
             .iter()
             .map(|n| PdfFilter {
