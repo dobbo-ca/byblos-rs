@@ -19,6 +19,8 @@ fuzz_target!(|data: &[u8]| {
             n: usize::from(b[8]),
             samp: [[u(9) & 0xF, u(10) & 0xF]; 4],
             coefs: b[11] & 1 != 0,
+            sof: b[12],
+            prec: usize::from(b[13]),
         };
         let _ = f.need();
     }

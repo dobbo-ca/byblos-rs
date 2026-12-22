@@ -7,8 +7,9 @@
 //! `notimplemented.go`, `extract.go` (`ErrNotSingleRaster`, `ErrUnsupportedImageCodec`,
 //! `RasterRefusal`), `embed.go` (`ErrMirroredOrientation`), `jbig2.go`
 //! (`ErrUnsupportedJBIG2Feature`), `stamp.go` (`ErrUnstampableRune`), `provenance.go`
-//! (`errCorruptProvenance`) and `internal/pdfdoc` (`ErrUnsupportedCodec`, `ErrMalformed`,
-//! `ErrUnbalancedContent`) and `image/png`, the tiff reader and `image.Decode` (`Image`).
+//! (`errCorruptProvenance`) and `internal/pdfdoc` (`ErrUnsupportedCodec`,
+//! `UnsupportedColorSpaceError`, `ErrMalformed`, `ErrUnbalancedContent`) and `image/png`, the
+//! tiff reader and `image.Decode` (`Image`).
 
 use crate::notimplemented::NotImplemented;
 use std::collections::TryReserveError;
@@ -65,6 +66,10 @@ pub enum Error {
     CorruptProvenance,
     /// `pdfdoc.ErrUnsupportedCodec`: an image codec that cannot be rendered.
     UnsupportedCodec,
+    /// `pdfdoc.UnsupportedColorSpaceError`: an image whose colour space pdf-rs will not render
+    /// (Lab, CalGray, Indexed over another base, DeviceN with a non-device alternate). `space`
+    /// is its lower-case name, `indexed-<base>` for an Indexed one; `source` is pdf-rs's error.
+    UnsupportedColorSpace { space: String, source: pdf::Error },
     /// `pdfdoc.ErrMalformed`: a document pdf-go could not parse without panicking, or any other
     /// malformed input without its own variant. The text is a diagnostic.
     Malformed(String),
@@ -186,7 +191,7 @@ impl Error {
             | Error::Malformed(_)
             | Error::Image(_)
             | Error::UnbalancedContent => "error".to_string(),
-            Error::Pdf(e) => pdf_class(e),
+            Error::Pdf(e) | Error::UnsupportedColorSpace { source: e, .. } => pdf_class(e),
             Error::Wrapped { sources, .. } => sources
                 .first()
                 .map_or_else(|| "error".to_string(), Error::class),
@@ -294,7 +299,7 @@ impl fmt::Display for Error {
                 f.write_str("byblos/pdfdoc: unbalanced q/Q in content stream")
             }
             Error::Image(s) => f.write_str(s),
-            Error::Pdf(e) => write!(f, "{e}"),
+            Error::Pdf(e) | Error::UnsupportedColorSpace { source: e, .. } => write!(f, "{e}"),
             Error::Wrapped { msg, .. } => f.write_str(msg),
         }
     }
@@ -307,7 +312,7 @@ impl std::error::Error for Error {
             Error::Refused {
                 source: Some(s), ..
             } => Some(&**s),
-            Error::Pdf(e) => Some(e),
+            Error::Pdf(e) | Error::UnsupportedColorSpace { source: e, .. } => Some(e),
             Error::Wrapped { sources, .. } => sources
                 .first()
                 .map(|e| e as &(dyn std::error::Error + 'static)),
@@ -395,6 +400,17 @@ mod tests {
         assert_eq!(Error::CorruptProvenance.class(), "error");
         assert_eq!(Error::UnsupportedCodec.class(), "error");
         assert_eq!(Error::UnbalancedContent.class(), "error");
+    }
+
+    #[test]
+    fn colour_space_error_keeps_the_class_of_its_pdf_error() {
+        let e = Error::UnsupportedColorSpace {
+            space: "lab".into(),
+            source: pdf::Error::UnsupportedResource,
+        };
+        assert_eq!(e.class(), "pdf/unsupported-resource");
+        assert_eq!(e.to_string(), pdf::Error::UnsupportedResource.to_string());
+        assert!(!e.is_limit());
     }
 
     #[test]

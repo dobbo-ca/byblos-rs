@@ -19,6 +19,10 @@ pub struct Frame {
     pub n: usize,
     /// Each component's horizontal and vertical sampling.
     pub samp: [[usize; 2]; 4],
+    /// The SOF marker's low byte: 0xC0 baseline, 0xC9 arithmetic, ...
+    pub sof: u8,
+    /// Sample precision in bits.
+    pub prec: usize,
     /// Progressive, or more than one scan: coefficients outlive a scan.
     pub coefs: bool,
 }
@@ -44,6 +48,8 @@ pub fn parse(data: &[u8]) -> Option<Frame> {
                 h: (usize::from(hdr[5]) << 8) | usize::from(hdr[6]),
                 w: (usize::from(hdr[7]) << 8) | usize::from(hdr[8]),
                 n: usize::from(hdr[9]),
+                sof: m,
+                prec: usize::from(hdr[4]),
                 ..Frame::default()
             };
             if !(1..=4).contains(&f.n) {
@@ -85,6 +91,17 @@ fn count_sos(b: &[u8]) -> usize {
 }
 
 impl Frame {
+    /// `Variant`: names why no byblos decoder reads the frame: `"lossless"`, `"arith"`
+    /// (arithmetic coding) or `"12bit"`; empty for a frame the decoders do read.
+    pub fn variant(&self) -> &'static str {
+        match self.sof {
+            0xC3 | 0xC7 | 0xCB | 0xCF => "lossless",
+            0xC9.. => "arith",
+            _ if self.prec == 12 => "12bit",
+            _ => "",
+        }
+    }
+
     /// `Need`: the most bytes a decode of the frame holds, by either decoder byblos uses: the
     /// MCU-padded planes, int32 coefficients when they outlive a scan, the RGBA (or CMYK) image
     /// and the copy of it, and fixed state, each buffer rounded up a page. It is an upper bound.
@@ -190,6 +207,24 @@ mod tests {
         assert!(!f.coefs);
         assert!(parse(&jpeg(0xC2, 8, 8, &[0x11], 1)).unwrap().coefs);
         assert!(parse(&jpeg(0xC0, 8, 8, &[0x11], 2)).unwrap().coefs);
+    }
+
+    #[test]
+    fn variant_names_why_no_decoder_reads_the_frame() {
+        let variant = |m, prec| {
+            let mut d = jpeg(m, 8, 8, &[0x11], 1);
+            d[6] = prec;
+            parse(&d).unwrap().variant()
+        };
+        assert_eq!(variant(0xC0, 8), "");
+        assert_eq!(variant(0xC2, 8), "");
+        assert_eq!(variant(0xC1, 12), "12bit");
+        for m in [0xC3, 0xC7, 0xCB, 0xCF] {
+            assert_eq!(variant(m, 8), "lossless");
+        }
+        for m in [0xC9, 0xCA, 0xCD, 0xCE] {
+            assert_eq!(variant(m, 8), "arith");
+        }
     }
 
     #[test]

@@ -67,6 +67,22 @@ const MAX_CID_WIDTH_ENTRIES: i64 = 65536;
 /// The bytes charged for the window of the DEFLATE reader that [`Doc::repair_trailer`] runs.
 const INFLATE_WINDOW_BYTES: u64 = 1 << 20;
 
+/// `colorSpaceFamilies` is every colour-space family name the PDF spec defines, lower-cased. A
+/// name outside it is document data and never reaches a refusal reason.
+const COLOR_SPACE_FAMILIES: [&str; 11] = [
+    "devicegray",
+    "devicergb",
+    "devicecmyk",
+    "calgray",
+    "calrgb",
+    "lab",
+    "iccbased",
+    "indexed",
+    "pattern",
+    "separation",
+    "devicen",
+];
+
 /// `Rect` is a rectangle in PDF default user space: points, origin lower-left, y increasing
 /// upward.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -1583,7 +1599,21 @@ impl Doc {
                         got: declared.saturating_add(1),
                         max: declared,
                     },
-                    Ok(p) => Error::Pdf(p.context(format!("byblos/pdfdoc: rendering image {id}"))),
+                    Ok(p) => {
+                        // Only pdf-rs's render step refuses on colour space; a filter refusal
+                        // ("image obj#N filter ...") is an unsupported resource too, and says
+                        // nothing about it. Checked before the context is added, as pdf-go
+                        // checks pdfcpu's own message: a filter name is document data.
+                        let render = matches!(p.root(), pdf::Error::UnsupportedResource)
+                            && p.to_string().starts_with(&format!("image obj#{id} render "));
+                        let p = p.context(format!("byblos/pdfdoc: rendering image {id}"));
+                        match self.color_space_name(&sd) {
+                            space if render && !space.is_empty() => {
+                                Error::UnsupportedColorSpace { space, source: p }
+                            }
+                            _ => Error::Pdf(p),
+                        }
+                    }
                 });
             }
         };
@@ -1606,6 +1636,55 @@ impl Doc {
         match self.deref(a.first()?) {
             Object::Name(n) if n == b"Indexed" => Some(a),
             _ => None,
+        }
+    }
+
+    /// `colorSpaceName` is `sd`'s `/ColorSpace` family, lower-cased, `indexed-<base>` for an
+    /// Indexed one; `unknown` for a family the spec does not define, empty when it is not an
+    /// array. A name outside [`COLOR_SPACE_FAMILIES`] is document data and never reaches a
+    /// refusal reason.
+    fn color_space_name(&mut self, sd: &StreamDict) -> String {
+        let Object::Array(a) = self.get_deref(&sd.dict, b"ColorSpace") else {
+            return String::new();
+        };
+        let Some(first) = a.first() else {
+            return String::new();
+        };
+        let mut name = self.color_space_family(first);
+        if name == "indexed"
+            && let Some(base) = a.get(1)
+        {
+            name = format!("{name}-{}", self.color_space_family(base));
+        }
+        name
+    }
+
+    /// `family` of `colorSpaceName`: the lower-cased name `o` is, or the first element of the
+    /// array it is, when the PDF spec defines it, else `unknown`.
+    fn color_space_family(&mut self, o: &Object) -> String {
+        let mut o = self.deref(o);
+        if let Object::Array(a) = &o
+            && let Some(first) = a.first()
+        {
+            o = self.deref(first);
+        }
+        let name = match &o {
+            // Go's `strings.ToLower` maps per rune (U+0130 lowers to `i`, where `to_lowercase`
+            // on the string would add a combining dot). A longer name is no family, so it is
+            // not copied.
+            Object::Name(n) if n.len() <= 40 => String::from_utf8_lossy(n)
+                .chars()
+                .map(|c| match c {
+                    '\u{130}' => 'i',
+                    _ => c.to_lowercase().next().unwrap_or(c),
+                })
+                .collect(),
+            _ => String::new(),
+        };
+        if COLOR_SPACE_FAMILIES.contains(&name.as_str()) {
+            name
+        } else {
+            "unknown".to_string()
         }
     }
 
