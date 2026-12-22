@@ -489,8 +489,11 @@ impl Raster<'_> {
         };
         let stencil = self.d.strict_bool(&sd.dict, b"ImageMask")?;
         let stencil = stencil.unwrap_or(false);
+        if gs.uncolored && !stencil {
+            return refuse("pattern-color");
+        }
         // As for a fill.
-        if stencil && gs.overprint && gs.fill.space.overprints() {
+        if stencil && gs.overprint && gs.fill.overprints() {
             return refuse("overprint");
         }
 
@@ -531,8 +534,13 @@ impl Raster<'_> {
             picture = Some(layer);
         }
 
+        let mut source = None;
+        if stencil {
+            source = self.source(&gs.fill)?;
+        }
         let soft = matches!(mask, Some((_, Role::Soft)));
-        if gs.knockout && (soft || !gs.plain(gs.fill_alpha)) {
+        let partial = source.as_ref().is_some_and(Source::partial);
+        if gs.knockout && (soft || partial || !gs.plain(gs.fill_alpha)) {
             return refuse("knockout-group");
         }
         // A mask of the image, soft, explicit or colour key, overrides the soft mask of the
@@ -563,14 +571,18 @@ impl Raster<'_> {
                 if alpha == 0 {
                     continue;
                 }
-                let source = match &picture {
-                    None => Some([r, g, b]),
-                    Some(layer) => layer.pixel((x, y), &mut self.meter)?,
+                let (color, alpha) = match (&picture, &source) {
+                    (Some(layer), _) => (layer.pixel((x, y), &mut self.meter)?, alpha),
+                    (None, None) => (Some([r, g, b]), alpha),
+                    (None, Some(source)) => match source.at(x, y, &mut self.meter)? {
+                        None => (None, alpha),
+                        Some([r, g, b, own]) => (Some([r, g, b]), times(own, alpha)),
+                    },
                 };
-                let Some(source) = source else {
+                let Some(color) = color else {
                     continue;
                 };
-                row.put(i, source, alpha, gs.blend);
+                row.put(i, color, alpha, gs.blend);
             }
         }
         Ok(())
@@ -662,13 +674,9 @@ impl Raster<'_> {
         let Some((x, y)) = place.axes else {
             let (sx, sy) = (1.0 / w as f64, 1.0 / h as f64);
             let to_page = finite(Matrix([sx, 0.0, 0.0, -sy, 0.0, 1.0]).mul(&place.ctm))?;
-            let [a, b, c, d, e, f] = to_page.0;
-            let det = a * d - b * c;
-            let inverse = [d, -b, -c, a, c * f - d * e, b * e - a * f].map(|v| v / det);
             return Ok(Grid::Turned {
                 to_page,
-                // Without an area there is no way back, and this is not finite.
-                from_page: finite(Matrix(inverse))?,
+                from_page: inverse(&to_page)?,
                 size: (w, h),
             });
         };

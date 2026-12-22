@@ -12,6 +12,7 @@
 //! the far edge of the clip that pixel is outside, so they mark the last one inside.
 
 use super::{Flow, Meter};
+use crate::image::Rect;
 use crate::render::page::{Point, Subpath, path_points};
 use pdf::{Held, Mem};
 use std::rc::Rc;
@@ -34,7 +35,7 @@ fn snap_point(p: &Point) -> Point {
 
 /// The half-open range of pixels that `a..b` (in either order) overlaps. `thin` gives a range on a
 /// pixel boundary one pixel instead of none.
-fn cells(a: f64, b: f64, thin: bool) -> (i64, i64) {
+pub(super) fn cells(a: f64, b: f64, thin: bool) -> (i64, i64) {
     let lo = a.min(b).floor() as i64;
     let hi = a.max(b).ceil() as i64;
     (lo, if thin { hi.max(lo + 1) } else { hi })
@@ -176,15 +177,15 @@ fn add_retraced(edges: &mut Vec<Edge>, lines: &mut [Line]) {
     }
 }
 
-/// Calls `mark(y, x0, x1)` for the pixels of `subs` inside the bounds of `clip` (not its mask). A
-/// pixel can be marked more than once.
+/// Calls `mark(meter, y, x0, x1)` for the pixels of `subs` inside the bounds of `clip` (not its
+/// mask). A pixel can be marked more than once.
 pub(super) fn scan(
     subs: &[Subpath],
     even_odd: bool,
     clip: &Clip,
     meter: &mut Meter<'_>,
     mem: &Mem,
-    mut mark: impl FnMut(i64, i64, i64),
+    mut mark: impl FnMut(&mut Meter<'_>, i64, i64, i64) -> Flow<()>,
 ) -> Flow<()> {
     // Clipped away entirely: nothing of it is visible.
     if clip.is_empty() {
@@ -261,14 +262,14 @@ pub(super) fn scan(
 fn span(
     clip: &Clip,
     meter: &mut Meter<'_>,
-    mark: &mut impl FnMut(i64, i64, i64),
+    mark: &mut impl FnMut(&mut Meter<'_>, i64, i64, i64) -> Flow<()>,
     y: i64,
     run: (i64, i64),
 ) -> Flow<()> {
     let (x0, x1) = (run.0.max(clip.x0), run.1.min(clip.x1));
     if x0 < x1 {
         meter.charge(x1 - x0)?;
-        mark(y, x0, x1);
+        mark(meter, y, x0, x1)?;
     }
     Ok(())
 }
@@ -304,11 +305,17 @@ impl Mask {
 impl Clip {
     /// The whole canvas.
     pub(super) fn new(width: i64, height: i64) -> Clip {
+        Clip::of(&Rect::new(0, 0, width, height))
+    }
+
+    /// The pixels of `r`.
+    pub(super) fn of(r: &Rect) -> Clip {
+        let Rect { x0, y0, x1, y1 } = *r;
         Clip {
-            x0: 0,
-            y0: 0,
-            x1: width,
-            y1: height,
+            x0,
+            y0,
+            x1,
+            y1,
             mask: None,
         }
     }
@@ -384,14 +391,15 @@ impl Clip {
             on,
             _held: held,
         };
-        scan(subs, even_odd, &new, meter, mem, |y, x0, x1| {
+        scan(subs, even_odd, &new, meter, mem, |_, y, x0, x1| {
             let Some(row) = mask.range(y, x0, x1).and_then(|r| mask.on.get_mut(r)) else {
-                return;
+                return Ok(());
             };
             match self.row(y, x0, x1) {
                 None => row.fill(true),
                 Some(old) => row.iter_mut().zip(old).for_each(|(new, old)| *new = *old),
             }
+            Ok(())
         })?;
         new.mask = Some(Rc::new(mask));
         Ok(new)

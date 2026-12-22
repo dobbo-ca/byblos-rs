@@ -111,7 +111,7 @@ fn a_group_is_one_object() {
     let f = page(outside, &[form(ISOLATED, "/H gs 0 0 99 99 re f")]);
     assert_ink(&f, "outside", |_, _| false);
     let got = try_flat(PAGE, outside, &[form(ISOLATED, "/S sh")]);
-    assert_eq!(got, refused("shading"));
+    assert_eq!(got, refused("resource"));
 }
 
 #[test]
@@ -336,7 +336,7 @@ fn damaged_soft_masks_are_refused() {
             "",
             "optional-content",
         ),
-        ("<< /S /Alpha /G 7 0 R >>", GRAY, "/S sh", "shading"),
+        ("<< /S /Alpha /G 7 0 R >>", GRAY, "/S sh", "resource"),
         ("<< /S /Alpha /G 7 0 R >>", GRAY, itself, "form-depth"),
     ];
     for (mask, group, content, what) in cases {
