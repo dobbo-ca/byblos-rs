@@ -168,7 +168,7 @@ const FIXTURES: &[(&str, &str)] = &[
     ),
     (
         "cid-opentype",
-        "BT /CIDO 48 Tf 12 48 Td <000a0014001e> Tj ET",
+        "BT /CIDO 48 Tf 12 48 Td <000100020003> Tj ET",
     ),
 ];
 
@@ -467,9 +467,9 @@ fn charstring(steps: &[(&[i16], u8)]) -> Vec<u8> {
     out
 }
 
-/// A CID-keyed CFF program with an L, a disc and a triangle for the CIDs 10, 20 and 30. The first
+/// A CID-keyed CFF program with an L, a disc and a triangle for the three CIDs `cids`. The first
 /// two are each the first subroutine of a font DICT.
-fn cid_cff() -> Vec<u8> {
+fn cid_cff(cids: [u8; 3]) -> Vec<u8> {
     // The operators are rlineto 5, vlineto 7, rrcurveto 8, callsubr 10, return 11, endchar 14 and
     // rmoveto 21.
     let l: &[i16] = &[700, 200, -500, 300, -200];
@@ -512,7 +512,8 @@ fn cid_cff() -> Vec<u8> {
     out.extend(strings);
     // No global subroutines.
     out.extend([0, 0]);
-    out.extend([0, 0, 10, 0, 20, 0, 30]);
+    let [a, b, c] = cids;
+    out.extend([0, 0, a, 0, b, 0, c]);
     out.extend([0, 0, 0, 1, 0]);
     out.extend(glyphs);
     out.extend(index(&[dict(first), dict(first + l.len())]));
@@ -521,7 +522,8 @@ fn cid_cff() -> Vec<u8> {
     out
 }
 
-/// The program of [`cid_cff`] in an OpenType program.
+/// The program of [`cid_cff`] in an OpenType program. Its CIDs are its glyph indices: the
+/// reference renderer takes a CID for a glyph index here, whatever the charset says.
 fn opentype() -> Vec<u8> {
     let [head, hhea] = headers();
     // A font engine may refuse a program without these two: the segment that ends a Unicode
@@ -530,7 +532,7 @@ fn opentype() -> Vec<u8> {
     let mut post = words(&[3, 0]);
     post.extend([0; 28]);
     let tables = [
-        ("CFF ", cid_cff()),
+        ("CFF ", cid_cff([1, 2, 3])),
         ("cmap", cmap),
         ("head", head),
         ("hhea", hhea),
@@ -613,8 +615,8 @@ fn composite_fonts(first: usize) -> (String, Vec<String>) {
     let outlines = truetype(3, 1, [100, 0, 100]);
     let fonts = [
         ("CIDT", flat, mapped, "/FontFile2", "", outlines),
-        ("CIDC", coded, keyed.clone(), "/FontFile3", CFF, cid_cff()),
-        ("CIDV", "/Identity-V", down, "/FontFile3", CFF, cid_cff()),
+        ("CIDC", coded, keyed.clone(), "/FontFile3", CFF, cid_cff([10, 20, 30])),
+        ("CIDV", "/Identity-V", down, "/FontFile3", CFF, cid_cff([10, 20, 30])),
         ("CIDO", flat, keyed, "/FontFile3", OPEN, opentype()),
     ];
     let mut names = String::new();
