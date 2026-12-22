@@ -152,3 +152,18 @@ RUN --mount=type=bind,from=go-gen,source=/gen-in,target=/gen-in,rw \
     && ls /bench-in | wc -l && du -sh /bench-in
 RUN --mount=type=cache,id=byblos-target,target=/src/target \
     find src examples tests -name "*.rs" -exec touch {} + && cargo build --locked --release --example bench && cp target/release/examples/bench /usr/local/bin/bench
+
+# Fidelity of flatten_page (docs/raster-fidelity.md): the distro pdftoppm, run as a black box by
+# examples/fidelity.rs, which prints the numbers of every fixture.
+FROM toolchain AS poppler
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM poppler AS raster-fidelity
+COPY --from=deps /usr/local/cargo/registry /usr/local/cargo/registry
+COPY --from=deps /usr/local/cargo/git /usr/local/cargo/git
+ENV CARGO_NET_OFFLINE=true
+COPY . .
+RUN --mount=type=cache,id=byblos-target,target=/src/target \
+    pdftoppm -v && find src examples tests -name "*.rs" -exec touch {} + \
+    && cargo run --locked --release --example fidelity -- /tmp/fidelity

@@ -1,0 +1,21 @@
+# Fidelity of `flatten_page`
+
+The `raster-fidelity` Docker target (`.github/ci/Dockerfile`, run on every pull request) draws
+synthetic pages with `Document::flatten_page` and with the distribution's `pdftoppm`, with
+anti-aliasing off, and compares them (`examples/fidelity.rs`). `pdftoppm` is only run as a
+program in CI: nothing of it is linked, shipped or vendored.
+
+Each measure is the worst 32x32 tile of the page. A pixel is ink when a channel is below 250.
+
+| Measure | Meaning | Bound |
+|---|---|---|
+| missing | reference ink pixels with none of ours within the radius | 0 |
+| extra | our ink pixels with none of the reference's within the radius | 0 |
+| colour | mean absolute channel difference (0 to 255) | 48 |
+
+The radius is 2 px at 150 dpi, and 1 px for the fixtures repeated at 300 and 400 dpi.
+
+These bounds are starting values, set before any measurement. The job prints the numbers of every
+fixture before it fails; tune the bounds from that log and record them here.
+
+It does not check glyphs, and has no fixtures for refused pages (the unit tests assert those).
