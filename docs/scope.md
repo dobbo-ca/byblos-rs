@@ -707,7 +707,7 @@ levels 1 and 9.
 2. **Determinism patch to the Go upstream.** `ProcessedAt` comes from `time.Now()` and lands
    in output PDFs. Recommended: a three-line `timeNow` patch applied at build time, as pdf-rs
    does for pdf-go, with `now: Option<GoTime>` on the Rust API. This needs sign-off,
-   because the upstream snapshot is kept verbatim.
+   because the upstream snapshot is not edited for it.
 3. **Global memory pool replaced by per-call `max_alloc`.** Go callers can share one
    budget across concurrent calls and block until bytes free up. Rust fails fast per call
    instead. Does any caller depend on the cross-call pool?
@@ -758,7 +758,7 @@ Any of them can be reversed.
    port a second copy. The parity ops that need them stay out of `tests/parity/ops.txt` until
    the pdf-rs pin has them.
 2. The oracle applies a build-time `timeNow` patch to a copy of the upstream snapshot, as pdf-rs
-   does for pdf-go. The snapshot in the repository stays verbatim.
+   does for pdf-go. The snapshot in the repository is not patched.
 3. Per-call `max_alloc` replaces the global pool, as the project rules require. The difference is
    in `docs/go-differences.md`.
 4. `ExtractStats` stays process-global (atomic counters, no growth).

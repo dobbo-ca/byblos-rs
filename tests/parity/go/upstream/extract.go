@@ -158,13 +158,13 @@ func skewDegrees(m content.Matrix) float64 {
 // before it counts as an MRC patch rather than a stamp or a logo.
 //
 // It is not clear of noise, and it is load-bearing. Measured over the pinned
-// sample at ~/work/dobbo-ca/.byblos-sample -- 5,672 sample files and
+// sample at ~/.byblos-sample -- 5,672 sample files and
 // 169,376 sample pages -- by walking every page and recording each non-bitonal
 // placement's area fraction on the 742 pages that carry a qualifying bitonal
 // base. The page counts it yields are reproducible with the shipped tool:
 //
-//	byblos-divert -json ~/work/dobbo-ca/.byblos-sample/anchors  # mrc-layers: 176
-//	byblos-divert -json ~/work/dobbo-ca/.byblos-sample/dc       # mrc-layers:  42
+//	byblos-divert -json ~/.byblos-sample/anchors  # mrc-layers: 176
+//	byblos-divert -json ~/.byblos-sample/dc       # mrc-layers:  42
 //
 // govdocs1 and ia contribute nothing: no page in either has an MRC base. So
 // 218 pages across 5 files reach mrc-layers. Their patches run 0.020194 to

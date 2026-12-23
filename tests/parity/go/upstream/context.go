@@ -4,7 +4,7 @@ package byblos
 // rather than per function.
 //
 // WHY IT EXISTS. A caller that runs poppler as a subprocess through
-// exec.CommandContext, so a per-document deadline actually KILLS a runaway
+// exec.CommandContext gets a per-document deadline that actually KILLS a runaway
 // tool -- the operating system provides that guarantee for free. Replacing a
 // subprocess with an in-process byblos call silently gives it up: a document
 // that sends pdfcpu somewhere slow holds the worker until the queue visibility
