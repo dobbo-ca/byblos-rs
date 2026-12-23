@@ -1,5 +1,5 @@
-// Package limits holds byblos's resource-limit contract (kleio in-process
-// pipeline design, section 9A.1): the per-call caps, the typed errors, and the
+// Package limits holds byblos's resource-limit contract:
+// the per-call caps, the typed errors, and the
 // package-level memory budget. It is internal so the root package and pdfdoc
 // share one definition; the root package re-exports the names callers use.
 package limits

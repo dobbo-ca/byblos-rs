@@ -1,6 +1,6 @@
 // Package pdfbuild constructs a PDF from already-encoded page images.
 //
-// It exists for BuildPDF (byb-c3o, design spec goal G1's img2pdf gap): Kleio's
+// It exists for BuildPDF (byb-c3o, design spec goal G1's img2pdf gap): a caller's
 // input is sometimes a bare TIFF or a set of page images, not an existing PDF,
 // and nothing upstream of this package can write one. The writer here is
 // hand-rolled, the same idiom internal/corpus uses, deliberately NOT built on

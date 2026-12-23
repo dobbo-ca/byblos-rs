@@ -1,7 +1,7 @@
 # Differences from Go
 
 Where the Rust port differs from byblos 086b88b on purpose. The decisions are in docs/scope.md,
-"Decisions taken for the port (2026-11-17)"; the owner can reverse any of them. Output
+"Decisions taken for the port (2026-11-17)"; any of them can be reversed. Output
 (PDF bytes, pixels, struct dumps, error classes) is meant to be identical except where a
 difference below says otherwise.
 

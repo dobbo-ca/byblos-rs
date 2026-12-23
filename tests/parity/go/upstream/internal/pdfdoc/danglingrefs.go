@@ -4,7 +4,7 @@ package pdfdoc
 // document reference an object it does not define", used by both
 // TestBuildFromPagesWritesEveryObjectItReferences and the BYBLOS_SAMPLE
 // harness (harness_sample_test.go). It used to be duplicated -- one copy
-// inside assertNoDanglingRefs and a near-identical one in an earlier agent's
+// inside assertNoDanglingRefs and a near-identical one in an earlier
 // throwaway harness -- which is exactly how a harness ends up reporting clean
 // while the unit test reports dirty. There is now exactly one.
 

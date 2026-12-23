@@ -706,7 +706,7 @@ levels 1 and 9.
    this is settled, the byte parity of quantize and transcode is blocked.
 2. **Determinism patch to the Go upstream.** `ProcessedAt` comes from `time.Now()` and lands
    in output PDFs. Recommended: a three-line `timeNow` patch applied at build time, as pdf-rs
-   does for pdf-go, with `now: Option<GoTime>` on the Rust API. This needs owner sign-off,
+   does for pdf-go, with `now: Option<GoTime>` on the Rust API. This needs sign-off,
    because the upstream snapshot is kept verbatim.
 3. **Global memory pool replaced by per-call `max_alloc`.** Go callers can share one
    budget across concurrent calls and block until bytes free up. Rust fails fast per call
@@ -717,13 +717,13 @@ levels 1 and 9.
 5. **Render pixel-exactness.** The target is bit-exact. The risks are the sfnt port, tie order
    in the sorts (handled by the `sort.Slice` port), Go amd64's assembly `Hypot`, and long float
    chains. If exactness is not reached, the fallback is a stated per-pixel tolerance, and that
-   needs owner approval.
+   needs approval.
 6. **jpeg-go pin.** byblos pins jpeg-go v0.7.0. jpeg-rs ports the next commit, which adds
    `RowReader` and refactors `internal/codec/progressive.go`. The oracle vendors v0.7.0, and
    parity will show any decode difference.
 7. **WebP sniffing.** `image.Decode` in Go byblos would decode a WebP payload, through x/image's
    registration via pdf-go. Recommended: a documented difference rather than porting a WebP
-   decoder. webp-rs exists if the owner wants it.
+   decoder. webp-rs exists if it is wanted.
 8. **Corpus fixtures for `cargo test`.** Ported Go tests that call `internal/corpus` need its
    PDFs. Either commit the `-gen` output under `tests/data/corpus/` or port the generator
    (2,382 lines). The size of the generated corpus was not measured.
@@ -752,7 +752,7 @@ levels 1 and 9.
 ### Decisions taken for the port (2026-11-17)
 
 These take the recommended default for each open question above, so the port is not blocked.
-The owner can reverse any of them.
+Any of them can be reversed.
 
 1. Flate levels 1 and 9: requested from pdf-rs (`needs-from-pdf-rs.md` 2.1). byblos-rs does not
    port a second copy. The parity ops that need them stay out of `tests/parity/ops.txt` until
@@ -762,7 +762,7 @@ The owner can reverse any of them.
 3. Per-call `max_alloc` replaces the global pool, as the project rules require. The difference is
    in `docs/go-differences.md`.
 4. `ExtractStats` stays process-global (atomic counters, no growth).
-5. Render aims for bit-exact output. A tolerance is used only if the owner approves it.
+5. Render aims for bit-exact output. A tolerance is used only if it is approved.
 6. Parity shows any jpeg-go pin difference.
 7. WebP sniffing in `image::decode` is a documented difference.
 8. The Go oracle generates the corpus (`-gen`). The `cargo test` ports that need corpus PDFs

@@ -20,8 +20,8 @@ import (
 // of the repository boundary.
 //
 // It is ABSOLUTE. It is the angle from the ORIGINAL page, never a delta on
-// whatever is already applied. kleio redelivers a job at least once
-// (ocr.go:55-60), so a transform that composes with what is already there
+// whatever is already applied. A job can be delivered more than once,
+// so a transform that composes with what is already there
 // corrupts the page on a retry. This is the same argument byb-yul.4 settled
 // for PageSource.Rotate.
 //

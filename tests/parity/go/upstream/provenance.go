@@ -60,9 +60,9 @@ type Provenance struct {
 	// quality tradeoff" claim above does not hold. It is recorded separately
 	// rather than folded into "rewritten" because the two need different
 	// answers: a caller that re-linearizes downstream can ignore the first and
-	// must act on the second. Kleio's born-digital path exists precisely to
-	// produce linearized files (its compress stage runs ocrmypdf in
-	// linearize-only mode and does nothing else), so a later Optimize pass
+	// must act on the second. A caller's born-digital path may exist precisely to
+	// produce linearized files (with a stage that runs a
+	// linearize-only pass and does nothing else), so a later Optimize pass
 	// quietly undoing that is a regression byblos must not hide.
 	//
 	// "rewritten-linearized" means Optimize was asked to linearize and did:
@@ -78,7 +78,7 @@ type Provenance struct {
 	// input. Optimize cannot infer that a caller who did not ask to linearize
 	// wanted it, so the delinearizing branch still exists and must still say so.
 	// Deleting the value would silence the exact regression it was added to
-	// make visible, on the exact documents Kleio cares about.
+	// make visible, on the exact documents callers care about.
 	//
 	// Reserve, do not yet emit, "passed-through".
 	//
@@ -423,7 +423,7 @@ func RecordExtraction(r io.ReadSeeker) (Provenance, error) {
 // extraction over EVERY page, so it is both the most expensive entry point in
 // the package and the one where a per-page check buys the most: on a long
 // document it is the difference between a worker returning in one page's time
-// and a worker held until the SQS visibility timeout redelivers the same file.
+// and a worker held until the queue visibility timeout redelivers the same file.
 //
 // CANCELLATION LATENCY: one page's extraction -- open, walk, classify, decode
 // -- which is the same indivisible unit ExtractPageRasterContext documents,
@@ -442,7 +442,7 @@ func RecordExtraction(r io.ReadSeeker) (Provenance, error) {
 // admits a page of 67,092,481 pixels, and decoding one costs seconds, so
 // "cancellation stops this within a page" is only a useful promise to a caller
 // who has budgeted SECONDS for that page -- not the milliseconds an ordinary
-// document suggests. A kleio worker whose SQS visibility timeout is shorter
+// document suggests. A worker whose queue visibility timeout is shorter
 // than that will still be redelivered onto the same document, which is the
 // exact failure this bead exists to prevent, so the timeout has to be set
 // against the hostile number. See TestCancellationLatencyOnAHostilePage and

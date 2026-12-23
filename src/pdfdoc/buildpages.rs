@@ -561,7 +561,7 @@ impl Migration<'_> {
         out.set(b"Type", Object::name("Page"));
         out.set(b"Parent", Object::Ref(self.pages));
         // ABSOLUTE, not additive: the caller states the rotation the exported page must have,
-        // and the source page's own /Rotate is replaced rather than combined. a caller can redeliver
+        // and the source page's own /Rotate is replaced rather than combined. A caller can redeliver
         // a job (at least once delivery), so a rotation that accumulated on each delivery would turn a
         // retry into a defect.
         out.set(b"Rotate", Object::Integer(i64::from(p.rotate)));

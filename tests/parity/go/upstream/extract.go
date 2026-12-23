@@ -58,7 +58,7 @@ var ErrUnsupportedImageCodec = errors.New("byblos: page raster uses an image cod
 //	var ref *byblos.RasterRefusal
 //	if errors.As(err, &ref) { ... ref.Reason ... }
 //
-// Kleio's preview handler forwarded err.Error() verbatim into a 422 body
+// One caller's preview handler forwarded err.Error() verbatim into a 422 body
 // because the fine reason existed only as a text suffix, which made every
 // wording change here a silent break of the tile a user sees.
 //
@@ -136,7 +136,7 @@ const coverTolerancePt = 1.0
 // that hardcodes it drifts (gap G3). A StraightenSpec.Deg wider than this
 // leaves a placement byblos then diverts as rotated, so an editor offering a
 // straighten slider has to clamp to the same number this file diverts on.
-// Kleio hardcoded 2.0 in its slider while this was unexported; read it from
+// One consumer hardcoded 2.0 in its slider while this was unexported; read it from
 // here instead.
 const MaxSkewDeg = 2.0
 
@@ -833,7 +833,7 @@ func classify(page pdfdoc.Rect, s *content.Scan, imageInfo func(int) (pdfdoc.Ima
 		return 0, "no-image"
 	// Only text that deposits ink is a reason to divert. Rendering mode 3 paints
 	// no glyphs, and an invisible OCR layer is what nearly every scan pipeline
-	// ships; keying on TextOps diverted 100% of a real ScanSnap corpus, and
+	// ships; keying on TextOps diverted 100% of a real scanner corpus, and
 	// 98.7% of the pages it diverted over a page-covering raster carried no ink
 	// at all.
 	//
