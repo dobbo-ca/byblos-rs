@@ -1,10 +1,10 @@
 package byblos
 
-// BuildPDF is the missing half of design spec goal G1: Kleio's input is
+// BuildPDF is the missing half of design spec goal G1: a caller's input is
 // sometimes a bare TIFF or a set of page images rather than an existing PDF,
 // and nothing else in this package's API can produce one — Inspect,
 // ExtractPageRaster, StampTextLayer and Optimize all read an existing PDF.
-// This is Byblos' Go replacement for the img2pdf binary on Kleio's list.
+// This is Byblos' Go replacement for the img2pdf binary.
 
 import (
 	"context"
@@ -19,7 +19,7 @@ import (
 
 // EncodedImage, ColorSpace and DecodeParms are the vocabulary the write seam
 // already defines (internal/pdfdoc/write.go). Aliased here because internal/
-// packages are unreachable from Kleio, and a parallel type would be a second
+// packages are unreachable from callers, and a parallel type would be a second
 // thing to keep in step with ReplaceImage's.
 type EncodedImage = pdfdoc.EncodedImage
 type ColorSpace = pdfdoc.ColorSpace

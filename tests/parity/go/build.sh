@@ -3,7 +3,7 @@
 # to a temporary directory, applies patches/byblos-determinism.patch and byblos-substitute.patch
 # (no bundled substitute faces; see docs/parity.md "Substitute fonts") to the copy of upstream/ and
 # patches/pdf-go-determinism.patch to the copy of deps/pdf-go (docs/parity.md lists every hunk), and
-# builds there, so upstream/ and deps/pdf-go stay verbatim. The oracle needs the patched hooks
+# builds there, so the build never modifies upstream/ or deps/pdf-go. The oracle needs the patched hooks
 # (byblos.SetTimeNow, pdfcpu.TimeNow, pdfcpu.RandReader) and does not build against the plain
 # snapshots. Nothing is fetched: every module is a directory replace in oracle/go.mod.
 set -eu

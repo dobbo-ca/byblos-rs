@@ -1,6 +1,6 @@
 package pdfbuild
 
-// The PNG transcode (kleio in-process pipeline spec, row 9): a PNG that
+// The PNG transcode: a PNG that
 // EmbedPNG cannot carry verbatim (alpha, tRNS, Adam7, 16-bit) becomes Flate
 // colour plus a Flate /SMask, a row at a time. The file is read once, front to
 // back; only a few rows are held, plus (for Adam7) the even rows the first six

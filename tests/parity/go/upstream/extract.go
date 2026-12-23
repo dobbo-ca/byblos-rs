@@ -58,7 +58,7 @@ var ErrUnsupportedImageCodec = errors.New("byblos: page raster uses an image cod
 //	var ref *byblos.RasterRefusal
 //	if errors.As(err, &ref) { ... ref.Reason ... }
 //
-// Kleio's preview handler forwarded err.Error() verbatim into a 422 body
+// One caller's preview handler forwarded err.Error() verbatim into a 422 body
 // because the fine reason existed only as a text suffix, which made every
 // wording change here a silent break of the tile a user sees.
 //
@@ -136,7 +136,7 @@ const coverTolerancePt = 1.0
 // that hardcodes it drifts (gap G3). A StraightenSpec.Deg wider than this
 // leaves a placement byblos then diverts as rotated, so an editor offering a
 // straighten slider has to clamp to the same number this file diverts on.
-// Kleio hardcoded 2.0 in its slider while this was unexported; read it from
+// One consumer hardcoded 2.0 in its slider while this was unexported; read it from
 // here instead.
 const MaxSkewDeg = 2.0
 
@@ -158,13 +158,13 @@ func skewDegrees(m content.Matrix) float64 {
 // before it counts as an MRC patch rather than a stamp or a logo.
 //
 // It is not clear of noise, and it is load-bearing. Measured over the pinned
-// sample at ~/work/dobbo-ca/.byblos-sample -- 5,672 sample files and
+// sample at ~/.byblos-sample -- 5,672 sample files and
 // 169,376 sample pages -- by walking every page and recording each non-bitonal
 // placement's area fraction on the 742 pages that carry a qualifying bitonal
 // base. The page counts it yields are reproducible with the shipped tool:
 //
-//	byblos-divert -json ~/work/dobbo-ca/.byblos-sample/anchors  # mrc-layers: 176
-//	byblos-divert -json ~/work/dobbo-ca/.byblos-sample/dc       # mrc-layers:  42
+//	byblos-divert -json ~/.byblos-sample/anchors  # mrc-layers: 176
+//	byblos-divert -json ~/.byblos-sample/dc       # mrc-layers:  42
 //
 // govdocs1 and ia contribute nothing: no page in either has an MRC base. So
 // 218 pages across 5 files reach mrc-layers. Their patches run 0.020194 to
@@ -833,7 +833,7 @@ func classify(page pdfdoc.Rect, s *content.Scan, imageInfo func(int) (pdfdoc.Ima
 		return 0, "no-image"
 	// Only text that deposits ink is a reason to divert. Rendering mode 3 paints
 	// no glyphs, and an invisible OCR layer is what nearly every scan pipeline
-	// ships; keying on TextOps diverted 100% of a real ScanSnap corpus, and
+	// ships; keying on TextOps diverted 100% of a real scanner corpus, and
 	// 98.7% of the pages it diverted over a page-covering raster carried no ink
 	// at all.
 	//

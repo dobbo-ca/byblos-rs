@@ -6,7 +6,7 @@ package byblos
 // It is the whole edit vocabulary in one call. Deleting a page is omitting it
 // from the sequence, reordering is ordering the sequence, inserting is naming a
 // different Source, and rotating is a field. Byblos never mutates a stored
-// document: Kleio holds the sequence and an export builds a new document from
+// document: the caller holds the sequence and an export builds a new document from
 // it, which is what makes an export impossible to half-succeed.
 //
 // The object-graph migration is internal/pdfdoc's (buildpages.go). This file is
@@ -29,7 +29,7 @@ import (
 
 // PageSource names one page of one document, and the rotation to give it.
 // Aliased from the write seam for the reason EncodedImage is (build.go):
-// internal packages are unreachable from Kleio, and a parallel type would be a
+// internal packages are unreachable from callers, and a parallel type would be a
 // second thing to keep in step.
 type PageSource = pdfdoc.PageSource
 
@@ -57,8 +57,8 @@ const divertedNotRecorded = "source-unrecorded"
 // ValidatePages reports whether BuildFromPages would refuse pages before it
 // opened a single source (gap G2).
 //
-// IT IS THE CHECK A REQUEST HANDLER CAN AFFORD. Kleio accepts an edit list at
-// PUT time and materialises it later, in a worker, off a queue — so a list
+// IT IS THE CHECK A REQUEST HANDLER CAN AFFORD. A service may accept an edit list at
+// PUT time and materialise it later, in a worker, off a queue — so a list
 // BuildFromPages refuses surfaces as a failed export minutes later rather than
 // as a 422 the editor can show. This is the half of that refusal that needs no
 // document, no download and no build: the sequence is non-empty, every page

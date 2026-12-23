@@ -580,7 +580,7 @@ func (m *migration) migratePage(d *doc, p PageSource, nr int) error {
 	out["Parent"] = m.pages
 	// ABSOLUTE, not additive: the caller states the rotation the exported page
 	// must have, and the source page's own /Rotate is replaced rather than
-	// combined. Kleio redelivers a job at least once, so a rotation that
+	// combined. A job can be delivered more than once, so a rotation that
 	// accumulated on each delivery would turn a retry into a defect.
 	out["Rotate"] = types.Integer(p.Rotate)
 	if _, ok := out.Find("MediaBox"); !ok {

@@ -3,18 +3,18 @@ package byblos
 // byb-xyn: the context convention, decided once for the whole exported surface
 // rather than per function.
 //
-// WHY IT EXISTS. Kleio's pipeline runs poppler as a subprocess through
-// exec.CommandContext, so a per-document deadline actually KILLS a runaway
+// WHY IT EXISTS. A caller that runs poppler as a subprocess through
+// exec.CommandContext gets a per-document deadline that actually KILLS a runaway
 // tool -- the operating system provides that guarantee for free. Replacing a
 // subprocess with an in-process byblos call silently gives it up: a document
-// that sends pdfcpu somewhere slow holds the worker until the SQS visibility
-// timeout expires, and the message is then REDELIVERED onto the same document,
+// that sends pdfcpu somewhere slow holds the worker until the queue visibility
+// timeout expires, and the job is then REDELIVERED onto the same document,
 // so one pathological file can occupy a worker in a loop. That is a real cost
 // of the whole G1 project, and it is byblos' to pay, not the caller's: wrapping
 // a call in a goroutine and selecting on ctx.Done() leaks the goroutine and the
 // work continues unobservably, so there is no caller-side fix.
 //
-// NAMING IS FORCED, NOT CHOSEN. byblos is tagged and kleio pins it, so ADD
+// NAMING IS FORCED, NOT CHOSEN. byblos is tagged and callers pin it, so ADD
 // NEVER CHANGE applies: each shipped primitive gains an XxxContext(ctx, ...)
 // twin and the shipped name delegates with context.Background(). The shipped
 // signatures do not move. This is forced only for what already shipped --
@@ -69,7 +69,7 @@ package byblos
 //	WriteProvenance    100%    1 check
 //
 // So RECORDEXTRACTION IS THE ONE THAT WORKS. It is also the one that matters,
-// being the most expensive entry point and the one kleio would run per
+// being the most expensive entry point and the one a caller would run per
 // document. For the rest, the context lets a caller decline to START the work
 // and bounds an inner loop that is not where the time goes; a caller must
 // still budget for a whole pdfcpu pass. Five of the nine have a per-page
@@ -80,7 +80,7 @@ package byblos
 // AND THE PAGE ITSELF IS NOT SMALL. RecordExtraction's per-page unit is ~12 ms
 // over ordinary scans but SECONDS over a JBIG2 page that byb-riy's budget still
 // admits, because one such page decodes 67 million pixels. A caller sizing a
-// deadline or an SQS visibility timeout must use the hostile number: sized
+// deadline or a queue visibility timeout must use the hostile number: sized
 // against the ordinary one, a single hostile document still holds a worker past
 // its timeout and is redelivered onto the same file, which is the failure this
 // convention exists to prevent. See TestCancellationLatencyOnAHostilePage.

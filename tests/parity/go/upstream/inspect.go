@@ -95,7 +95,7 @@ type ImageRef struct {
 	// ("DeviceGray", "DeviceRGB", "DeviceCMYK"), resolved through the cross-
 	// reference table; "" for an array (Indexed, ICCBased, ...), a missing entry
 	// or an inline image. BPC is its /BitsPerComponent, 0 when absent. They let a
-	// caller size a decode before it runs (kleio's planes reservation).
+	// caller size a decode before it runs (for example to reserve memory).
 	ColorSpace    string
 	BPC           int
 	Filter        string // the stored raster's declared codec; "" when it declares none

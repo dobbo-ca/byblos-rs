@@ -4,7 +4,7 @@ package byblos
 // only image-bytes constructor before this file was QuantizeIndexed, which is
 // lossy by construction (median-cut/Lloyd over <=256 colours) and refuses any
 // non-opaque pixel. A caller with an already-encoded PNG or JPEG that must
-// reach a PDF LOSSLESSLY -- Kleio's img2pdf call site is exactly this -- had
+// reach a PDF LOSSLESSLY -- an img2pdf call site is exactly this -- had
 // no exported way to do that.
 //
 // Both functions lift the source bytes rather than re-encoding them: EmbedPNG
@@ -347,7 +347,7 @@ func EXIFRotationLimits(data []byte, lim Limits) (int, error) {
 
 // Orientation is EXIFOrientation's result. Ambiguous means the file's
 // orientation metadata cannot be trusted (see EXIFOrientation) and Rotate is 0;
-// kleio records it as ingest.orientation=ambiguous.
+// a caller can record that as such.
 type Orientation struct {
 	Rotate    int
 	Ambiguous bool

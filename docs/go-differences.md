@@ -1,7 +1,7 @@
 # Differences from Go
 
 Where the Rust port differs from byblos 086b88b on purpose. The decisions are in docs/scope.md,
-"Decisions taken for the port (2026-11-17)"; the owner can reverse any of them. Output
+"Decisions taken for the port (2026-11-17)"; any of them can be reversed. Output
 (PDF bytes, pixels, struct dumps, error classes) is meant to be identical except where a
 difference below says otherwise.
 
@@ -42,7 +42,7 @@ difference below says otherwise.
 - **`ProcessedAt` takes a clock argument.** The operations that stamp it (`optimize`,
   `record_extraction`, `build_from_pages`) take `now: Option<pdf::GoTime>`; `None` is the system
   clock. The Go oracle applies a build-time `timeNow` patch to a copy of the upstream snapshot
-  and pins it to 2000-01-01T00:00:00Z; the snapshot in the repository stays verbatim.
+  and pins it to 2000-01-01T00:00:00Z; the snapshot in the repository is not patched.
 - **PDF inputs are `&[u8]`**, outputs `Vec<u8>`, instead of `io.ReadSeeker` and `io.Writer`.
   `build_from_pages` identifies a source by an index into `sources: &[&[u8]]`, where Go uses the
   reader's identity.
