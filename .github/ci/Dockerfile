@@ -44,7 +44,7 @@ RUN --mount=type=cache,id=byblos-target,target=/src/target \
 RUN --mount=type=cache,id=byblos-target,target=/src/target \
     find src examples tests -name "*.rs" -exec touch {} + && CARGO_TARGET_DIR=/src/target/fuzz-check cargo check --locked --manifest-path tests/fuzz/Cargo.toml --bins
 RUN --mount=type=cache,id=byblos-target,target=/src/target \
-    find src examples tests -name "*.rs" -exec touch {} + && cargo build --locked --release --target aarch64-unknown-linux-gnu
+    find src examples tests -name "*.rs" -exec touch {} + && cargo build --locked --target aarch64-unknown-linux-gnu
 
 # `pdftotext` and `pdftoppm`, test tools that are run and never linked (tests/text/compare.sh and
 # docs/raster-fidelity.md).
@@ -90,26 +90,36 @@ COPY tests/data tests/data
 RUN /out/oracle -gen tests/data /inputs && ls /inputs | wc -l && du -sh /inputs
 # One file per (input, op): the tree is about inputs x ops files.
 RUN /out/oracle /inputs /go-out && du -sh /go-out && ls /go-out | wc -l
+
 # The run-twice check (docs/design.md section 10): Go seeds every map's iteration order per
 # process, so a second run walks the maps in other orders. Any difference is a map loop that the
 # determinism patch misses. It compares every output, not only the enabled ops (diff.sh does that),
-# so a Go-side nondeterminism is found before the op that exposes it is enabled.
-RUN /out/oracle /inputs /go-out-2 && diff -rq /go-out /go-out-2 && rm -rf /go-out-2
+# so a Go-side nondeterminism is found before the op that exposes it is enabled. Only `parity`
+# depends on this stage (through the marker file), so parity-arm64 runs the Go side once.
+FROM go-oracle AS go-check
+ENV GOMEMLIMIT=3GiB
+RUN --mount=type=bind,from=go-run,source=/inputs,target=/inputs \
+    --mount=type=bind,from=go-run,source=/go-out,target=/go-out \
+    /out/oracle /inputs /go-out-2 && diff -rq /go-out /go-out-2 && rm -rf /go-out-2 && touch /go-check-ok
 
 # The Go trees are bind mounts from go-run, not COPY, so a commit does not copy them again after
-# `COPY . .`. The Rust oracle runs twice, with `-threads 1` and with the default max_threads, and
-# both outputs must equal the Go tree. Each Rust output is deleted after its diff, pass or fail
-# (the diff status is kept, then rm, then exit), so the layer and the cache export stay small.
+# `COPY . .`. The Rust oracle runs with `-threads 1` and with the default max_threads, as two
+# processes side by side, and both outputs must equal the Go tree. Both Rust outputs are deleted
+# after the diffs, pass or fail (the diff statuses are kept, then rm), so the layer and the cache
+# export stay small.
 FROM src AS parity
 RUN --mount=type=cache,id=byblos-target,target=/src/target \
     --mount=type=bind,from=go-run,source=/inputs,target=/inputs,rw \
     --mount=type=bind,from=go-run,source=/go-out,target=/go-out,rw \
+    --mount=type=bind,from=go-check,source=/go-check-ok,target=/go-check-ok \
     echo "$(ls /inputs | wc -l) inputs, $(ls /go-out | wc -l) outputs" \
     && [ "$(ls /go-out | wc -l)" -gt 0 ] \
-    && find src examples tests -name "*.rs" -exec touch {} + && cargo run --locked --release --example oracle -- -threads 1 /inputs /rust-out-1 \
-    && { sh tests/parity/diff.sh /go-out /rust-out-1; s=$?; rm -rf /rust-out-1; [ $s -eq 0 ] || exit $s; } \
-    && find src examples tests -name "*.rs" -exec touch {} + && cargo run --locked --release --example oracle -- /inputs /rust-out \
-    && { sh tests/parity/diff.sh /go-out /rust-out; s=$?; rm -rf /rust-out; exit $s; }
+    && find src examples tests -name "*.rs" -exec touch {} + && cargo build --locked --release --example oracle \
+    && { target/release/examples/oracle -threads 1 /inputs /rust-out-1 & a=$!; \
+         target/release/examples/oracle /inputs /rust-out & b=$!; \
+         wait $a && wait $b; } \
+    && { sh tests/parity/diff.sh /go-out /rust-out-1; s=$?; sh tests/parity/diff.sh /go-out /rust-out; t=$?; \
+         rm -rf /rust-out-1 /rust-out; [ $s -eq 0 ] && [ $t -eq 0 ]; }
 
 # The oracle example run natively on aarch64 (ubuntu-24.04-arm) on every 10th input (subset.sh also
 # cuts the Go tree down to those inputs). Single-threaded: the thread counts are compared in

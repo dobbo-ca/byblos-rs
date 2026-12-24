@@ -25,6 +25,11 @@ png = { git = "https://github.com/dobbo-ca/png-rs", rev = "31aa8d98dc1b6c5c7c5fa
 [profile.dev.package."*"]
 opt-level = 2
 
+# The tests run this crate at opt-level 1; overflow checks and debug assertions stay on (inherited
+# from dev).
+[profile.test]
+opt-level = 1
+
 # One codegen unit, so the decode loops inline across modules.
 [profile.release]
 codegen-units = 1

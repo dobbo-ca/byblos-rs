@@ -7,7 +7,6 @@ mod content;
 mod image;
 mod jbig2;
 mod pdf;
-mod render;
 mod sha256;
 
 use std::path::Path;
@@ -55,7 +54,6 @@ fn real_main() -> std::io::Result<()> {
         image::run(name, &data, threads, out)?;
         jbig2::run(name, &data, threads, out)?;
         content::run(name, &data, threads, out)?;
-        render::run(name, &data, threads, out)?;
         build::run(name, &data, threads, out)?;
         pdf::run(name, &data, threads, out)?;
     }

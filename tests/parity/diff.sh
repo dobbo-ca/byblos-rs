@@ -32,9 +32,7 @@ else
   : >"$t/gaps"
 fi
 names() { # dir op: the output files of one op, sorted
-  ls -1 "$1" | while IFS= read -r f; do
-    case $f in *."$2".out | *."$2".err) echo "$f" ;; esac
-  done | sort
+  ls -1 "$1" | grep -E "\.$2\.(out|err)$" | sort
 }
 n_ops=0
 total=0
