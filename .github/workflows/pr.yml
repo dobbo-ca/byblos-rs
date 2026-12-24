@@ -9,11 +9,14 @@ jobs:
   gate:
     uses: dobbo-ca/.github/.github/workflows/ci-gate.yml@a05e89a2ba6dda24138ce3af9692f7dc206a7e3c
     permissions: { contents: read, pull-requests: read, statuses: write }
-    with: { runner: ubuntu-latest }
+    with:
+      runner: ubuntu-latest
+      # The gate counts .md as docs, but src/lib.rs compiles README.md (doc = include_str!).
+      filters: '{"compiled_md": "^README\\.md$"}'
 
   checks:
     needs: gate
-    if: needs.gate.outputs.code == 'true'
+    if: needs.gate.outputs.code == 'true' || fromJSON(needs.gate.outputs.hit).compiled_md == 'true'
     concurrency:
       group: pr-checks-${{ github.event.issue.number }}
       cancel-in-progress: true
