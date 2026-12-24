@@ -1,7 +1,19 @@
 name: ci
 on:
-  pull_request: {}
-  push: { branches: [main] }
+  # main only warms the layer cache that /ci reads; no checks run. GitHub removes a cache that
+  # nothing reads for 7 days: then run this by hand.
+  push:
+    branches: [main]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - tests/fuzz/Cargo.toml
+      - tests/fuzz/Cargo.lock
+      - tests/parity/go/**
+      - tests/data/**
+      - .github/ci/Dockerfile
+      - .github/workflows/ci.yml
   workflow_dispatch: {}
   workflow_call:
     inputs:
@@ -17,9 +29,8 @@ concurrency:
 jobs:
   # The checks run inside .github/ci/Dockerfile on GitHub-hosted runners. The layers are saved to
   # the Actions cache (one scope per job). The arm64 jobs run natively on ubuntu-24.04-arm.
-  # The pull_request trigger runs `test`, `raster-fidelity`, `text-parity` and `licenses`. A "/ci"
-  # comment (pr.yml), main and workflow_dispatch also run arm64, parity and parity-arm64. All but
-  # `licenses` are one matrix job.
+  # A "/ci" comment (pr.yml) and workflow_dispatch run every check. A push to main builds only the
+  # `warm` stage of each matrix entry. All but `licenses` are one matrix job.
   # - test: the `ci` stage.
   # - raster-fidelity: flatten_page against the distro pdftoppm on synthetic pages
   #   (docs/raster-fidelity.md).
@@ -37,17 +48,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: >-
-          ${{ fromJSON(github.event_name == 'pull_request' && '[
-          {"name":"test","target":"ci","runner":"ubuntu-24.04","timeout":60,"scope":"byblos-rs-test"},
-          {"name":"raster-fidelity","target":"raster-fidelity","runner":"ubuntu-24.04","timeout":60,"scope":"byblos-rs-fidelity"},
-          {"name":"text-parity","target":"text-parity","runner":"ubuntu-24.04","timeout":30,"scope":"byblos-rs-text-parity"}]' || '[
-          {"name":"test","target":"ci","runner":"ubuntu-24.04","timeout":60,"scope":"byblos-rs-test"},
-          {"name":"raster-fidelity","target":"raster-fidelity","runner":"ubuntu-24.04","timeout":60,"scope":"byblos-rs-fidelity"},
-          {"name":"arm64","target":"arm64","runner":"ubuntu-24.04-arm","timeout":90,"scope":"byblos-rs-arm64"},
-          {"name":"text-parity","target":"text-parity","runner":"ubuntu-24.04","timeout":30,"scope":"byblos-rs-text-parity"},
-          {"name":"parity","target":"parity","runner":"ubuntu-24.04","timeout":120,"scope":"byblos-rs-parity"},
-          {"name":"parity-arm64","target":"parity-arm64","runner":"ubuntu-24.04-arm","timeout":120,"scope":"byblos-rs-parity-arm64"}]') }}
+        include:
+          - { name: test, target: ci, warm: src, runner: ubuntu-24.04, timeout: 60, scope: byblos-rs-test }
+          - { name: raster-fidelity, target: raster-fidelity, warm: warm-poppler, runner: ubuntu-24.04, timeout: 60, scope: byblos-rs-fidelity }
+          - { name: arm64, target: arm64, warm: src, runner: ubuntu-24.04-arm, timeout: 90, scope: byblos-rs-arm64 }
+          - { name: text-parity, target: text-parity, warm: warm-poppler, runner: ubuntu-24.04, timeout: 30, scope: byblos-rs-text-parity }
+          - { name: parity, target: parity, warm: warm-parity, runner: ubuntu-24.04, timeout: 120, scope: byblos-rs-parity }
+          - { name: parity-arm64, target: parity-arm64, warm: warm-parity, runner: ubuntu-24.04-arm, timeout: 120, scope: byblos-rs-parity-arm64 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { lfs: false, ref: '${{ inputs.ref }}', persist-credentials: false }
@@ -61,17 +68,17 @@ jobs:
         with:
           context: .
           file: .github/ci/Dockerfile
-          target: ${{ matrix.target }}
+          target: ${{ github.event_name == 'push' && matrix.warm || matrix.target }}
           push: false
           outputs: type=cacheonly
           cache-from: type=gha,scope=${{ matrix.scope }}
-          # Only main and dispatch runs export: a PR's cache is scoped to its ref, so no other PR
-          # could read it, and the export takes about two minutes. A /ci run (issue_comment) runs
-          # PR code and must never write the cache.
-          cache-to: ${{ github.event_name != 'pull_request' && github.event_name != 'issue_comment' && format('type=gha,mode=max,scope={0}', matrix.scope) || '' }}
+          # Only main and dispatch runs export. A /ci run (issue_comment) runs PR code and must never
+          # write the cache.
+          cache-to: ${{ github.event_name != 'issue_comment' && format('type=gha,mode=max,scope={0}', matrix.scope) || '' }}
 
-  # The licence of every crate in the graph (deny.toml). It needs no build, so it runs on PRs.
+  # The licence of every crate in the graph (deny.toml). It needs no build.
   licenses:
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
