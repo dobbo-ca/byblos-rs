@@ -1798,7 +1798,7 @@ fn out_of_text_work(got: crate::error::Result<String>) -> bool {
 
 #[test]
 fn text_work_bounds_the_codes_read() {
-    let content = format!("BT /F 12 Tf 10 50 Td ({}) Tj ET", "a".repeat(200));
+    let content = format!("BT /F 0.5 Tf 10 50 Td ({}) Tj ET", "a".repeat(200));
     let cmap = format!(
         "256 begincodespacerange {} endcodespacerange",
         "<00> <00> ".repeat(256)
