@@ -57,6 +57,10 @@ depends on another is also 0, which means "derive it", as Go's zero value does:
 The text of one `text::extract_text` call, all pages together, is capped at 32 MiB:
 `Limit("text-bytes")`.
 
+Its work is capped at 1 << 30, all pages together: `Limit("text-work")`. A code costs one unit
+for each code space range of its `/ToUnicode` map (at least one), and an indirect object read for
+a font or an annotation costs its copied bytes each time.
+
 Fixed constants stay constants, as in Go: the JBIG2 caps (`MaxPagePixels` 1 << 26, 16 MiB per
 stream bitmap, 65 536 segments and symbols, 1 << 21 instances) and the render canvas cap
 (1 << 32 pixels).

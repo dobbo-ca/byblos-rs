@@ -513,7 +513,7 @@ pub struct Scan {
     retained: i64,
     /// Form XObject invocations across the WHOLE page, not per nesting level, which is why it
     /// lives here: a form is a fresh walk and the count has to survive that.
-    forms: i64,
+    pub(crate) forms: i64,
     lim: Limits,
 }
 

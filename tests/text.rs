@@ -127,7 +127,8 @@ fn stamped_layer() {
 
 #[test]
 fn a_damaged_page_is_skipped() {
-    let pages = run(&one_page("BT /F1 12 Tf (abc"), &Limits::default()).unwrap();
+    let content = "BT /F1 12 Tf 72 700 Td (body) Tj ET (abc";
+    let pages = run(&one_page(content), &Limits::default()).unwrap();
     let page = PageText {
         skipped: true,
         ..PageText::default()
@@ -252,4 +253,51 @@ fn unreadable_streams_are_counted() {
         };
         assert_eq!(pages, [want], "{page}");
     }
+}
+
+/// A form that draws `content` with its own Helvetica, object 6 of [`document`].
+fn appearance(content: &str) -> String {
+    format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 90 90] \
+         /Resources << /Font << /F1 5 0 R >> >> /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    )
+}
+
+#[test]
+fn damage_in_one_appearance_keeps_the_others() {
+    let annot = |rect: &str, form: u32| {
+        format!("<< /Type /Annot /Subtype /Widget /Rect [{rect}] /AP << /N {form} 0 R >> >>")
+    };
+    let body = "BT /F1 12 Tf 72 700 Td (body) Tj ET";
+    let typed = "BT /F1 12 Tf 10 40 Td (typed) Tj ET";
+    let extra = [
+        annot("10 10 100 100", 8),
+        annot("200 200 290 290", 9),
+        appearance("BT /F1 12 Tf (abc"),
+        appearance(typed),
+    ];
+    let data = document(
+        "/Contents 4 0 R /Annots [6 0 R 7 0 R]",
+        body,
+        HELVETICA,
+        &extra,
+    );
+    let want = PageText {
+        text: "body\ntyped\n".to_string(),
+        unmapped: 1,
+        skipped: false,
+    };
+    assert_eq!(run(&data, &Limits::default()).unwrap(), [want]);
+}
+
+#[test]
+fn an_appearance_with_no_area_draws_nothing() {
+    let extra = [
+        "<< /Type /Annot /Subtype /Widget /Rect [0 0 0 0] /AP << /N 7 0 R >> >>".to_string(),
+        appearance("BT /F1 12 Tf 10 40 Td (unseen) Tj ET"),
+    ];
+    let body = "BT /F1 12 Tf 72 700 Td (body) Tj ET";
+    let data = document("/Contents 4 0 R /Annots [6 0 R]", body, HELVETICA, &extra);
+    assert_eq!(run(&data, &Limits::default()).unwrap()[0].text, "body\n");
 }

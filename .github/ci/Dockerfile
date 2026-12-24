@@ -46,11 +46,14 @@ RUN --mount=type=cache,id=byblos-target,target=/src/target \
 RUN --mount=type=cache,id=byblos-target,target=/src/target \
     find src examples tests -name "*.rs" -exec touch {} + && cargo build --locked --release --target aarch64-unknown-linux-gnu
 
-# Text extraction against `pdftotext`, a test tool that is run and never linked (tests/text/compare.sh).
-FROM toolchain AS text-tools
-RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
+# `pdftotext` and `pdftoppm`, test tools that are run and never linked (tests/text/compare.sh and
+# docs/raster-fidelity.md).
+FROM toolchain AS poppler
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils \
+    && rm -rf /var/lib/apt/lists/*
 
-FROM text-tools AS text-parity
+# Text extraction against `pdftotext`.
+FROM poppler AS text-parity
 COPY --from=deps /usr/local/cargo/registry /usr/local/cargo/registry
 COPY --from=deps /usr/local/cargo/git /usr/local/cargo/git
 ENV CARGO_NET_OFFLINE=true
@@ -168,10 +171,6 @@ RUN --mount=type=cache,id=byblos-target,target=/src/target \
 
 # Fidelity of flatten_page (docs/raster-fidelity.md): the distro pdftoppm, run as a black box by
 # examples/fidelity.rs, which prints the numbers of every fixture.
-FROM toolchain AS poppler
-RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils \
-    && rm -rf /var/lib/apt/lists/*
-
 FROM poppler AS raster-fidelity
 COPY --from=deps /usr/local/cargo/registry /usr/local/cargo/registry
 COPY --from=deps /usr/local/cargo/git /usr/local/cargo/git

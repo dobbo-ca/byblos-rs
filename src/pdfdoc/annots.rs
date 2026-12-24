@@ -269,17 +269,23 @@ impl Doc {
         let (pd, _) = self.page_dict(page)?;
         let max = usize::try_from(self.lim.form_invocations()).unwrap_or(usize::MAX);
         let max = max.saturating_add(1);
-        let xt = &mut self.ctx.xref;
+        self.text_cost(pd.0.get(b"Annots".as_slice()))?;
         let mut forms = Dict::default();
         let mut rects = Vec::new();
-        for o in &array_entry(xt, &pd, b"Annots") {
+        let annots = array_entry(&mut self.ctx.xref, &pd, b"Annots");
+        for o in &annots {
             check_cancel(cancel)?;
             if rects.len() >= max {
                 break;
             }
-            let Object::Dict(ad) = deref_obj(xt, Some(o)) else {
+            self.text_cost(Some(o))?;
+            let Object::Dict(ad) = deref_obj(&mut self.ctx.xref, Some(o)) else {
                 continue;
             };
+            for key in ["F", "Subtype", "Rect", "AP"] {
+                self.text_cost(ad.0.get(key.as_bytes()))?;
+            }
+            let xt = &mut self.ctx.xref;
             // Hidden (2) and NoView (32) annotations are not on the screen; a /Popup is the
             // note window of another annotation.
             if int_entry(xt, &ad, b"F") & (2 | 32) != 0
@@ -291,9 +297,15 @@ impl Doc {
             let Some(rect) = rect_from_array(xt, &ra) else {
                 continue;
             };
+            // A box with no area paints nothing (`Annot::reason`, `zero-area-rect`).
+            if rect.urx <= rect.llx || rect.ury <= rect.lly {
+                continue;
+            }
             let Some(ap) = dict_entry(xt, &ad, b"AP") else {
                 continue;
             };
+            self.text_cost(raw(&ap, b"N"))?;
+            let xt = &mut self.ctx.xref;
             // /N is the appearance stream itself or a dictionary of states, chosen by /AS.
             let form = match deref_obj(xt, raw(&ap, b"N")) {
                 Object::Stream(_) => raw(&ap, b"N").cloned(),
@@ -306,6 +318,7 @@ impl Doc {
             let Some(form) = form else {
                 continue;
             };
+            self.text_cost(Some(&form))?;
             forms.set(format!("A{}", rects.len()).as_bytes(), form);
             rects.try_reserve(1)?;
             rects.push(rect);

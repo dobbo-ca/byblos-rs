@@ -8,7 +8,7 @@ pub mod cmap;
 use crate::content::{self, Env, TextShow, XObject};
 use crate::error::{Error, Result};
 use crate::inspect::{self, Severity, default_walk_cap};
-use crate::limits::{Limits, check_cancel};
+use crate::limits::{self, Limits, check_cancel};
 use crate::pdfdoc::{self, Doc, DocEnv, Rect, TextFont};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -39,7 +39,8 @@ pub struct PageText {
     /// a `Do` in the page's content, or in its appearances, that did not resolve.
     pub unmapped: u64,
     /// The page could not be decoded ([`inspect::inspect`] gives it an Error diagnostic), so
-    /// `text` is empty. False for a blank page.
+    /// `text` is empty, even when the damage (a syntax error in the content, a default walk
+    /// cap) comes after readable text. False for a blank page.
     pub skipped: bool,
 }
 
@@ -51,7 +52,8 @@ pub struct PageText {
 /// # Errors
 /// As [`inspect::inspect`]; [`Error::Limit`] `operands` when a text operator had more than
 /// `Limits::max_operands` operands, and `text-bytes` when the text of all pages would pass
-/// 32 MiB, besides the caps of the content walk and the stream decodes. `max_text_shows` does
+/// 32 MiB, and `text-work` when reading fonts, annotations and codes would pass a fixed amount
+/// of work, besides the caps of the content walk and the stream decodes. `max_text_shows` does
 /// not apply.
 pub fn extract_text(data: &[u8], limits: &Limits, cancel: &AtomicBool) -> Result<Vec<PageText>> {
     let info = inspect::inspect(data, limits, cancel)?;
@@ -93,7 +95,12 @@ pub fn extract_text(data: &[u8], limits: &Limits, cancel: &AtomicBool) -> Result
 }
 
 /// The text of page `n`, at most `room` bytes of it.
-fn page_text(doc: &mut Doc, n: usize, room: usize, cancel: &AtomicBool) -> Result<PageText> {
+pub(crate) fn page_text(
+    doc: &mut Doc,
+    n: usize,
+    room: usize,
+    cancel: &AtomicBool,
+) -> Result<PageText> {
     let lim = *doc.limits();
     let p = doc.page(n)?;
     let env = TextEnv::new(doc, cancel)?;
@@ -110,8 +117,20 @@ fn page_text(doc: &mut Doc, n: usize, room: usize, cancel: &AtomicBool) -> Resul
     // A form over a stream cap resolves to nothing there and is only in `Doc::err`.
     env.check()?;
     if !draws.is_empty() {
-        let (scan, res) = content::walk(cancel, &Arc::new(draws), scope, &env, &lim);
+        words.hard_break();
+    }
+    // A walk for each appearance (a line of `draws`), so that damage in one ends only that one;
+    // the form cap is on their sum.
+    let mut forms = 0;
+    for draw in draws.split(|&b| b == b'\n').filter(|d| !d.is_empty()) {
+        let (scan, res) = content::walk(cancel, &Arc::new(draw.to_vec()), scope, &env, &lim);
         env.check()?;
+        forms += scan.forms;
+        let res = res.and(limits::check(
+            "form-invocations",
+            forms,
+            lim.form_invocations(),
+        ));
         match res {
             Ok(()) => {}
             Err(e @ (Error::Alloc { .. } | Error::OutOfMemory | Error::Cancelled)) => {
@@ -122,8 +141,10 @@ fn page_text(doc: &mut Doc, n: usize, room: usize, cancel: &AtomicBool) -> Resul
             Err(_) => words.page.unmapped += 1,
         }
         words.page.unmapped += u64::from(!scan.unresolved.is_empty());
-        words.hard_break();
         words.shows(&scan, &env)?;
+        if forms > lim.form_invocations() {
+            break;
+        }
     }
     env.env.with(Doc::end_page);
     Ok(words.finish())
@@ -167,7 +188,17 @@ impl<'a> TextEnv<'a> {
             .with(|d| d.err().map_or(Ok(()), |e| Err(e.clone())))
     }
 
+    /// Checks the cancel flag and charges the decoding of one code of `font`.
+    fn charge(&self, font: &TextFont) -> Result<()> {
+        check_cancel(self.cancel)?;
+        self.env.with(|d| d.text_charge(font.code_work()))
+    }
+
     fn resolve(&self, scope: i64, name: &[u8]) -> Result<Option<i64>> {
+        // Past an error the call fails: do not read more.
+        if self.failed.borrow().is_some() {
+            return Ok(None);
+        }
         let key = (scope, name.to_vec());
         if let Some(&id) = self.names.borrow().get(&key) {
             return Ok(id);
@@ -207,6 +238,10 @@ impl Env for TextEnv<'_> {
         let mut rest = bytes;
         let mut sum = 0.0;
         while let Some((code, n)) = font.next_code(rest) {
+            if let Err(e) = self.charge(font) {
+                self.failed.borrow_mut().get_or_insert(e);
+                break;
+            }
             sum += glyph_advance(font, code, n, size, char_sp, word_sp).1;
             rest = rest.get(n..).unwrap_or_default();
         }
@@ -270,12 +305,12 @@ impl Words {
         let fonts = env.fonts.borrow();
         for t in &scan.text_shows {
             check_cancel(env.cancel)?;
-            self.show(t, fonts.get(&t.font_id).map(Arc::as_ref))?;
+            self.show(t, fonts.get(&t.font_id).map(Arc::as_ref), env)?;
         }
         Ok(())
     }
 
-    fn show(&mut self, t: &TextShow, font: Option<&TextFont>) -> Result<()> {
+    fn show(&mut self, t: &TextShow, font: Option<&TextFont>, env: &TextEnv) -> Result<()> {
         let m = &t.trm;
         let mut rest = t.raw.as_bytes();
         let Some(font) = font else {
@@ -297,6 +332,7 @@ impl Words {
         let mut x = 0.0;
         let mut unicode = String::new();
         while let Some((code, n)) = font.next_code(rest) {
+            env.charge(font)?;
             rest = rest.get(n..).unwrap_or_default();
             let (width, step) =
                 glyph_advance(font, code, n, t.size, t.char_spacing, t.word_spacing);

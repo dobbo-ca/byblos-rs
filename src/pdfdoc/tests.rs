@@ -1778,3 +1778,73 @@ fn to_unicode_cmap_maps_every_plane() {
         assert_eq!(out, want);
     }
 }
+
+/// The result of reading page 1 of `data` as text with `left` units of work to spend.
+fn text_with_work_left(data: &[u8], left: u64) -> crate::error::Result<String> {
+    let mut d = open_default(data);
+    d.text_charge(super::textfont::MAX_TEXT_WORK - left)?;
+    crate::text::page_text(&mut d, 1, 1 << 20, &never()).map(|p| p.text)
+}
+
+fn out_of_text_work(got: crate::error::Result<String>) -> bool {
+    matches!(
+        got,
+        Err(Error::Limit {
+            name: "text-work",
+            ..
+        })
+    )
+}
+
+#[test]
+fn text_work_bounds_the_codes_read() {
+    let content = format!("BT /F 12 Tf 10 50 Td ({}) Tj ET", "a".repeat(200));
+    let cmap = format!(
+        "256 begincodespacerange {} endcodespacerange",
+        "<00> <00> ".repeat(256)
+    );
+    let type0 = resource_pdf(
+        "/Font << /F 5 0 R >>",
+        content,
+        &[
+            b"<< /Type /Font /Subtype /Type0 /BaseFont /X /Encoding /UniGB-UCS2-H \
+              /ToUnicode 6 0 R >>"
+                .to_vec(),
+            stream_obj("", cmap.as_bytes()),
+        ],
+    );
+    assert!(out_of_text_work(text_with_work_left(&type0, 2000)));
+    let simple = resource_pdf(
+        "/Font << /F 5 0 R >>",
+        content,
+        &[b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec()],
+    );
+    assert_eq!(
+        text_with_work_left(&simple, 2000).unwrap(),
+        "abcdefghij\n"
+    );
+}
+
+#[test]
+fn text_work_bounds_what_fonts_share() {
+    let differences = format!("[65 {}]", "/a ".repeat(100));
+    let data = resource_pdf(
+        "/Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica \
+         /Encoding << /Differences 5 0 R >> >> >>",
+        b"BT /F 12 Tf 10 50 Td (A) Tj ET",
+        &[differences.into_bytes()],
+    );
+    assert!(out_of_text_work(text_with_work_left(&data, 2000)));
+    assert_eq!(text_with_work_left(&data, 100_000).unwrap(), "a\n");
+}
+
+#[test]
+fn text_work_bounds_skipped_annotations() {
+    let hidden = format!("<< /F 2 /X [{}] >>", "0 ".repeat(100));
+    let data = strict_pdf(
+        &format!("/Annots [{}]", "4 0 R ".repeat(10)),
+        &[hidden.into_bytes()],
+    );
+    assert!(out_of_text_work(text_with_work_left(&data, 2000)));
+    assert_eq!(text_with_work_left(&data, 10_000_000).unwrap(), "");
+}
