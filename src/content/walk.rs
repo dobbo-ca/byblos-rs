@@ -255,6 +255,20 @@ pub trait Env {
     /// reports `None`, and shows made with it carry font id 0: the show is still recorded, so
     /// "text whose font I could not read" stays visible rather than silently empty.
     fn font(&self, scope: i64, name: &[u8]) -> Option<i64>;
+
+    /// How far the glyphs of `bytes` move the text position, in unscaled text space (ISO
+    /// 32000-1 9.4.4, before `Tz`), for the font [`Env::font`] identified as `font_id`. The
+    /// default 0.0 leaves every show at the origin it started from.
+    fn advance(
+        &self,
+        _font_id: i64,
+        _bytes: &[u8],
+        _size: f64,
+        _char_sp: f64,
+        _word_sp: f64,
+    ) -> f64 {
+        0.0
+    }
 }
 
 /// An [`Env`] that resolves nothing, for a walk of a stream with no resources (Go passes a nil
@@ -429,8 +443,8 @@ impl PartialEq for Raw {
 /// `rise`; a consumer wanting the full rendering matrix of ISO 32000-1 9.4.4 builds it from
 /// those fields. The walk advances the text matrix through every positioning operator and every
 /// TJ numeric adjustment (which is why each element of a TJ carries its own `trm`) but NOT
-/// through the glyphs of the string itself: glyph advances need the font's width tables, which
-/// live behind `font_id`.
+/// through the glyphs of the string itself unless [`Env::advance`] says how far they reach: glyph
+/// advances need the font's width tables, which live behind `font_id`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TextShow {
     /// String bytes as stored, undecoded.
@@ -471,6 +485,9 @@ pub struct Scan {
     pub text_chars: usize,
     /// Number of text-showing operators.
     pub text_ops: usize,
+    /// A text operator had operands past `Limits::max_operands` dropped, so what was recorded
+    /// and counted for it is incomplete.
+    pub truncated_text: bool,
     /// Only the text-showing operators that were in a rendering mode which actually paints
     /// glyphs. Almost all text on a scanned page is an invisible OCR layer (3 Tr) and deposits
     /// nothing; classification wants this count, not `text_ops`.
@@ -496,7 +513,7 @@ pub struct Scan {
     retained: i64,
     /// Form XObject invocations across the WHOLE page, not per nesting level, which is why it
     /// lives here: a form is a fresh walk and the count has to survive that.
-    forms: i64,
+    pub(crate) forms: i64,
     lim: Limits,
 }
 
@@ -744,6 +761,8 @@ fn walk_stream(
     let mut stack: Vec<GState> = Vec::new();
     let mut path = PathBox::default();
     let mut ops: Vec<Token> = Vec::new();
+    // An operand of the current operator was dropped for `max_operands`.
+    let mut truncated = false;
     // Marks that W or W* was seen since the current path was started: ISO 32000-1 8.5.4, "It
     // merely sets a flag... that shall be examined by the path-painting operator that follows
     // immediately after". It is local like `path`, not part of the graphics state, because it
@@ -779,12 +798,15 @@ fn walk_stream(
             };
             push(&mut s.inline_images, p)?;
             ops.clear();
+            truncated = false;
             continue;
         }
         if tok.kind != Kind::Keyword {
             if (ops.len() as i64) < s.lim.operands() {
                 ops.try_reserve(1)?;
                 ops.push(tok);
+            } else {
+                truncated = true;
             }
             continue;
         }
@@ -942,6 +964,7 @@ fn walk_stream(
             b"Do" => do_xobject(cancel, &ops, scope, env, gs.clone(), depth, s)?,
             b"Tj" | b"'" | b"\"" => {
                 s.text_ops += 1;
+                s.truncated_text |= truncated;
                 if inks_glyphs(gs.tr) {
                     s.inked_text_ops += 1;
                 }
@@ -960,10 +983,12 @@ fn walk_stream(
                 if let Some(t) = ops.iter().rev().find(|t| t.kind == Kind::String) {
                     s.text_chars += t.text.len();
                     record_text(s, &gs, src, t)?;
+                    advance_text(env, &mut gs, &t.text);
                 }
             }
             b"TJ" => {
                 s.text_ops += 1;
+                s.truncated_text |= truncated;
                 if inks_glyphs(gs.tr) {
                     s.inked_text_ops += 1;
                 }
@@ -972,6 +997,7 @@ fn walk_stream(
                         Kind::String => {
                             s.text_chars += o.text.len();
                             record_text(s, &gs, src, o)?;
+                            advance_text(env, &mut gs, &o.text);
                         }
                         Kind::Number => {
                             // A TJ number is subtracted from the displacement, in thousandths
@@ -1015,6 +1041,16 @@ fn walk_stream(
             _ => {}
         }
         ops.clear();
+        truncated = false;
+    }
+}
+
+/// Moves the text matrix past the glyphs of `bytes`, by [`Env::advance`].
+fn advance_text(env: &dyn Env, gs: &mut GState, bytes: &[u8]) {
+    let a = env.advance(gs.font_id, bytes, gs.font_size, gs.char_sp, gs.word_sp);
+    // A zero translation is not a bitwise no-op (-0.0, infinity), so it is skipped.
+    if a != 0.0 {
+        gs.tm = Matrix([1.0, 0.0, 0.0, 1.0, a * gs.hscale, 0.0]).mul(&gs.tm);
     }
 }
 

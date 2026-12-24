@@ -50,9 +50,16 @@ depends on another is also 0, which means "derive it", as Go's zero value does:
 | `max_path_points`, `max_fill_work` | 1 << 21; 1 << 28 | render path points and scanline work: `Limit("path-points")`, `Limit("fill-work")` |
 | `max_raster_work` | 1 << 31 | work of one `Document::flatten_page`: tokens, source bytes, keys of the resource, annotation, form, group and field dictionaries searched, active edges per row, painted pixels, image samples decoded and read (an image drawn twice counts twice), font programs read (once), codes shown, the outline of each glyph drawn, 1024 and the content stream for each glyph of a Type 3 font, the optional content dictionaries read, the values and operators of the functions of a colour space or a shading for each colour, the tiles of a pattern that can be on each pixel painted with it, the canvas of the cell of a pattern and of a mesh, 64 for each vertex, triangle and piece of a patch of a mesh, the pixels of the canvas of each transparency group and soft mask when it starts and when it is painted, 64 plus 8 per point for each piece of a stroke, and an eighth of the canvas for the first paint on it that is not opaque or that blends, summed (`raster-work`). `flatten_page` reports this cap and every other cap on the page as `Unrenderable`, not as `Limit`. No Go counterpart |
 | `max_gstate_depth`, `max_form_depth`, `max_form_invocations` | 0 (in force 1024; 8; 4096) | `q` nesting, Form XObject nesting and invocations (`flatten_page` counts pattern cells too): `Limit("q-depth")`, `Limit("form-depth")`, `Limit("form-invocations")` |
-| `max_operands`, `max_text_shows`, `max_paints` | 8192; 1 << 16; 1 << 18 | pending operands, recorded text shows and paints; past them the walk stops recording and carries on |
+| `max_operands`, `max_text_shows`, `max_paints` | 8192; 1 << 16; 1 << 18 | pending operands, recorded text shows and paints; past them the walk stops recording and carries on. `text::extract_text` instead returns `Limit("operands")` when a text operator lost operands, and ignores `max_text_shows` |
 | `max_alloc` | 4 GiB | bytes, the enforced peak of one call, all threads and nested crates: `Error::Alloc` |
 | `max_threads` | `available_parallelism` | threads, the caller included; 0 counts as 1 |
+
+The text of one `text::extract_text` call, all pages together, is capped at 32 MiB:
+`Limit("text-bytes")`.
+
+Its work is capped at 1 << 30, all pages together: `Limit("text-work")`. A code costs one unit
+for each code space range of its `/ToUnicode` map (at least one), and an indirect object read for
+a font or an annotation costs its copied bytes each time.
 
 Fixed constants stay constants, as in Go: the JBIG2 caps (`MaxPagePixels` 1 << 26, 16 MiB per
 stream bitmap, 65 536 segments and symbols, 1 << 21 instances) and the render canvas cap

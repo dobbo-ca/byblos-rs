@@ -12,8 +12,10 @@
 
 use super::{Doc, Rect};
 use crate::error::{Error, Result};
+use crate::limits::check_cancel;
 use pdf::model::XRefTable;
 use pdf::object::{Dict, Object};
+use std::sync::atomic::AtomicBool;
 
 /// One annotation as its own dictionary declares it, in the same default user space as the
 /// page's `MediaBox`: points, origin lower-left.
@@ -248,6 +250,114 @@ impl Doc {
             out.push(a);
         }
         Ok(out)
+    }
+
+    /// A content stream that draws the `/AP /N` form of each annotation of page `n` that a
+    /// viewer shows, fitted to its `/Rect` (ISO 32000-1 12.5.5), and the scope that resolves
+    /// its names. Empty when there is none. Past `Limits::max_form_invocations` annotations one
+    /// more is written, so the walk of the stream reports the cap.
+    ///
+    /// # Errors
+    /// The page tree errors of `page_dict`, [`Error::Alloc`], [`Error::OutOfMemory`],
+    /// [`Error::Cancelled`].
+    pub(crate) fn appearance_content(
+        &mut self,
+        n: usize,
+        cancel: &AtomicBool,
+    ) -> Result<(Vec<u8>, i64)> {
+        let page = i64::try_from(n).unwrap_or(i64::MAX);
+        let (pd, _) = self.page_dict(page)?;
+        let max = usize::try_from(self.lim.form_invocations()).unwrap_or(usize::MAX);
+        let max = max.saturating_add(1);
+        self.text_cost(pd.0.get(b"Annots".as_slice()))?;
+        let mut forms = Dict::default();
+        let mut rects = Vec::new();
+        let annots = array_entry(&mut self.ctx.xref, &pd, b"Annots");
+        for o in &annots {
+            check_cancel(cancel)?;
+            if rects.len() >= max {
+                break;
+            }
+            self.text_cost(Some(o))?;
+            let Object::Dict(ad) = deref_obj(&mut self.ctx.xref, Some(o)) else {
+                continue;
+            };
+            for key in ["F", "Subtype", "Rect", "AP"] {
+                self.text_cost(ad.0.get(key.as_bytes()))?;
+            }
+            let xt = &mut self.ctx.xref;
+            // Hidden (2) and NoView (32) annotations are not on the screen; a /Popup is the
+            // note window of another annotation.
+            if int_entry(xt, &ad, b"F") & (2 | 32) != 0
+                || name_entry(xt, &ad, b"Subtype") == b"Popup"
+            {
+                continue;
+            }
+            let ra = array_entry(xt, &ad, b"Rect");
+            let Some(rect) = rect_from_array(xt, &ra) else {
+                continue;
+            };
+            // A box with no area paints nothing (`Annot::reason`, `zero-area-rect`).
+            if rect.urx <= rect.llx || rect.ury <= rect.lly {
+                continue;
+            }
+            let Some(ap) = dict_entry(xt, &ad, b"AP") else {
+                continue;
+            };
+            self.text_cost(raw(&ap, b"N"))?;
+            let xt = &mut self.ctx.xref;
+            // /N is the appearance stream itself or a dictionary of states, chosen by /AS.
+            let form = match deref_obj(xt, raw(&ap, b"N")) {
+                Object::Stream(_) => raw(&ap, b"N").cloned(),
+                Object::Dict(states) => {
+                    let state = name_entry(xt, &ad, b"AS");
+                    raw(&states, &state).cloned()
+                }
+                _ => None,
+            };
+            let Some(form) = form else {
+                continue;
+            };
+            self.text_cost(Some(&form))?;
+            forms.set(format!("A{}", rects.len()).as_bytes(), form);
+            rects.try_reserve(1)?;
+            rects.push(rect);
+        }
+        let mut content = Vec::new();
+        if rects.is_empty() {
+            return Ok((content, -1));
+        }
+        let mut res = Dict::default();
+        res.set(b"XObject", Object::Dict(forms));
+        let scope = self.add_scope(Some(res), -1);
+        for (i, rect) in rects.iter().enumerate() {
+            check_cancel(cancel)?;
+            let name = format!("A{i}");
+            let Some(xo) = self.xobject(scope, name.as_bytes()) else {
+                // Drawn anyway, so that the walk reports it as unresolved.
+                let draw = format!("/{name} Do\n");
+                content.try_reserve(draw.len())?;
+                content.extend_from_slice(draw.as_bytes());
+                continue;
+            };
+            let Some(bbox) = xo.bbox.map(|b| b.map_through(&xo.matrix)) else {
+                continue;
+            };
+            let (w, h) = (bbox.urx - bbox.llx, bbox.ury - bbox.lly);
+            if xo.image || !(w > 0.0 && h > 0.0) {
+                continue;
+            }
+            let (sx, sy) = ((rect.urx - rect.llx) / w, (rect.ury - rect.lly) / h);
+            let (tx, ty) = (rect.llx - bbox.llx * sx, rect.lly - bbox.lly * sy);
+            if ![sx, sy, tx, ty].iter().all(|v| v.is_finite()) {
+                continue;
+            }
+            // A float never prints with an exponent, which a content stream has no syntax for.
+            let draw = format!("q {sx} 0 0 {sy} {tx} {ty} cm /{name} Do Q\n");
+            content.try_reserve(draw.len())?;
+            content.extend_from_slice(draw.as_bytes());
+        }
+        Ok((content, scope))
     }
 }
 

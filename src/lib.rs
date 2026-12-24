@@ -2,9 +2,9 @@
 //! scanned documents. It inspects PDFs page by page, extracts the single page-covering raster
 //! of a scanned page (and refuses, with a reason, when a page is not one), binarises (Sauvola),
 //! encodes and decodes JBIG2, quantises, downsamples, builds PDFs from images, stamps an
-//! invisible OCR text layer, rewrites documents (optimise, linearise, image substitution, page
-//! edit), records provenance, and renders thumbnails. PDF parsing and writing go through
-//! pdf-rs.
+//! invisible OCR text layer, extracts the text of each page, rewrites documents (optimise,
+//! linearise, image substitution, page edit), records provenance, and renders thumbnails. PDF
+//! parsing and writing go through pdf-rs.
 //!
 //! The port is in progress: docs/scope.md is the plan and lists what is in and out, and
 //! docs/go-differences.md the decided differences from Go. The modules that have not landed yet

@@ -238,6 +238,11 @@ impl CMap {
         self.spaces.code_len(bytes)
     }
 
+    /// The work of [`Self::code_len`].
+    pub(crate) fn code_work(&self) -> u64 {
+        self.spaces.0.len() as u64
+    }
+
     /// What the map holds, for the caller's allocation ledger.
     pub fn bytes(&self) -> u64 {
         self.bytes

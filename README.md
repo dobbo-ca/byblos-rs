@@ -4,7 +4,8 @@ A Rust port of [dobbo-ca/byblos](https://github.com/dobbo-ca/byblos) at 086b88b:
 for scanned documents. It inspects PDFs, extracts the single page-covering raster of a scanned
 page, binarises (Sauvola), encodes and decodes JBIG2, quantises, downsamples, builds PDFs from
 images, stamps an invisible OCR text layer, optimises and linearises, records provenance and
-renders thumbnails, output-compatible with the Go library. Pure Rust, no `unsafe`
+renders thumbnails, output-compatible with the Go library. It also extracts the text of each page
+(`text::extract_text`, byblos-rs only). Pure Rust, no `unsafe`
 (`#![forbid(unsafe_code)]`). Apache-2.0; see `NOTICE`. It builds on the pdf-rs, jpeg-rs,
 deflate-rs and png-rs ports ([docs/dependencies.md](docs/dependencies.md)). The port is in progress:
 [docs/scope.md](docs/scope.md) is the plan and the order of the waves.

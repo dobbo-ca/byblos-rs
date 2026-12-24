@@ -22,6 +22,10 @@ use std::sync::atomic::AtomicBool;
 /// The ledger charge of one [`TextFont`]: its two 256-entry tables.
 const TEXT_FONT_BYTES: u64 = 16 << 10;
 
+/// The most work of one extraction: a unit for each code space range tried for a code (at
+/// least one a code), and for each byte of an indirect object read for a font or annotation.
+pub(crate) const MAX_TEXT_WORK: u64 = 1 << 30;
+
 /// The advance, in ems, of a glyph nothing states the width of.
 const DEFAULT_ADVANCE: f64 = 0.5;
 
@@ -49,6 +53,8 @@ struct Builtin {
 /// advances by face.
 #[derive(Debug, Default)]
 pub(crate) struct TextCache {
+    /// Spent of [`MAX_TEXT_WORK`].
+    work: u64,
     fonts: BTreeMap<i64, Arc<TextFont>>,
     cmaps: BTreeMap<i64, Option<Arc<ToUnicode>>>,
     builtins: BTreeMap<i64, Option<Arc<Builtin>>>,
@@ -71,6 +77,8 @@ pub struct TextFont {
     cid_widths: Option<Arc<CidWidths>>,
     dw: f64,
     type0: bool,
+    /// The height of an em in text space at font size 1: 1, except in Type3.
+    em: f64,
     _held: Held,
 }
 
@@ -109,6 +117,19 @@ impl TextFont {
             }
             _ => false,
         }
+    }
+
+    /// The work of one [`Self::next_code`].
+    pub(crate) fn code_work(&self) -> u64 {
+        match (self.code_len, &self.to_unicode) {
+            (0, Some(t)) => t.map.code_work().max(1),
+            _ => 1,
+        }
+    }
+
+    /// The height of an em in text space units at font size 1.
+    pub fn em(&self) -> f64 {
+        self.em
     }
 
     /// The advance of `code` in ems (text space units at font size 1).
@@ -171,6 +192,32 @@ fn from_names(names: &[Vec<u8>; 256]) -> Vec<String> {
 }
 
 impl Doc {
+    /// Adds `n` to the work done.
+    ///
+    /// # Errors
+    /// [`Error::Limit`] `text-work` past [`MAX_TEXT_WORK`].
+    pub(crate) fn text_charge(&mut self, n: u64) -> Result<()> {
+        self.text.work = self.text.work.saturating_add(n);
+        if self.text.work > MAX_TEXT_WORK {
+            return Err(Error::Limit {
+                name: "text-work",
+                got: i64::try_from(self.text.work).unwrap_or(i64::MAX),
+                max: MAX_TEXT_WORK as i64,
+            });
+        }
+        Ok(())
+    }
+
+    /// Charges a copy of the object `o` refers to, before it is made: what is shared is
+    /// copied again by everything that names it. A direct object is part of its holder.
+    pub(crate) fn text_cost(&mut self, o: Option<&Object>) -> Result<()> {
+        let Some(o @ Object::Ref(_)) = o else {
+            return Ok(());
+        };
+        let n = self.ctx.xref.dereference(o).map_or(0, |t| t.copy_bytes());
+        self.text_charge(n)
+    }
+
     /// Resolves the named `/Font` resource for text extraction, with the id that
     /// [`Doc::font`] would give it. `None` when the name is not a font dictionary. A stream
     /// over its decode cap leaves the font without it and is reported by [`Doc::err`].
@@ -190,9 +237,20 @@ impl Doc {
         if let Some(f) = self.text.fonts.get(&id) {
             return Ok(Some((id, Arc::clone(f))));
         }
+        self.text_cost(Some(&obj))?;
         let Object::Dict(dict) = self.deref(&obj) else {
             return Ok(None);
         };
+        for key in [
+            "Encoding",
+            "FontDescriptor",
+            "Widths",
+            "FontMatrix",
+            "FontBBox",
+            "DescendantFonts",
+        ] {
+            self.text_cost(dict.0.get(key.as_bytes()))?;
+        }
         let held = self.ctx.xref.mem().charge(TEXT_FONT_BYTES)?;
         let mut font = TextFont {
             code_len: 1,
@@ -202,12 +260,16 @@ impl Doc {
             cid_widths: None,
             dw: 1000.0,
             type0: dict.name_entry(b"Subtype") == Some(b"Type0".as_slice()),
+            em: 1.0,
             _held: held,
         };
         if font.type0 {
             self.composite(&dict, &mut font)?;
         } else {
             self.simple(&dict, &mut font, cancel)?;
+        }
+        if dict.name_entry(b"Subtype") == Some(b"Type3".as_slice()) {
+            font.em = self.type3_em(&dict, &font.advances);
         }
         let font = Arc::new(font);
         // A synthetic id is never reused, so caching it would only hold memory.
@@ -274,6 +336,7 @@ impl Doc {
         );
         font.code_len = if identity { 2 } else { 0 };
         let descendants = self.array_entry(dict, b"DescendantFonts");
+        self.text_cost(descendants.first())?;
         let Some(Object::Dict(desc)) = descendants.first().map(|o| self.deref(o)) else {
             return Ok(());
         };
@@ -293,6 +356,7 @@ impl Doc {
             font.cid_widths = Some(Arc::clone(w));
             return Ok(());
         }
+        self.text_cost(desc.0.get(b"W".as_slice()))?;
         let w = self.cid_widths(&desc);
         let bytes = (w.capacity() as u64).saturating_mul(24);
         let _held = self.ctx.xref.mem().charge(bytes)?;
@@ -318,6 +382,7 @@ impl Doc {
                     Object::Name(n) => base_encoding(&n),
                     _ => None,
                 };
+                self.text_cost(e.0.get(b"Differences".as_slice()))?;
                 (base, self.array_entry(&e, b"Differences"))
             }
             _ => (None, Vec::new()),
@@ -342,6 +407,7 @@ impl Doc {
         };
         let mut code: i64 = -1;
         for o in &differences {
+            self.text_cost(Some(o))?;
             match self.deref(o) {
                 Object::Integer(i) => code = i,
                 Object::Name(n) => {
@@ -395,6 +461,25 @@ impl Doc {
             })
             .collect();
         Ok(())
+    }
+
+    /// A Type3 glyph space has whatever unit `/FontMatrix` gives it, so its em is the height of
+    /// `/FontBBox` through that matrix, or the widest advance when the box is empty.
+    fn type3_em(&mut self, dict: &Dict, advances: &[f64]) -> f64 {
+        let matrix = self.number_array(dict, b"FontMatrix");
+        let scale = match matrix.as_deref() {
+            Some(&[_, _, c, d, ..]) => c.hypot(d),
+            _ => 0.001,
+        };
+        let height = match self.number_array(dict, b"FontBBox").as_deref() {
+            Some(&[_, lly, _, ury]) => (ury - lly).abs() * scale,
+            _ => 0.0,
+        };
+        let widest = advances.iter().fold(0.0, |m: f64, w| m.max(w.abs()));
+        [height, widest]
+            .into_iter()
+            .find(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(1.0)
     }
 
     /// The encoding the embedded Type 1 or CFF program declares.
