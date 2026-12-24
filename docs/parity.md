@@ -17,7 +17,7 @@ tests/parity/go/build.sh    copies, patches, builds offline
 tests/parity/ops.txt        the operations that are compared (one op token per line, # comments)
 tests/parity/diff.sh        compares the listed operations only
 tests/data/                 fixtures (README.md there)
-examples/oracle/            the Rust side: main.rs and image.rs jbig2.rs content.rs render.rs
+examples/oracle/            the Rust side: main.rs and image.rs jbig2.rs content.rs
                             build.rs pdf.rs, one `run(input_name, data, threads, out)` per area
 ```
 
