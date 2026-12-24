@@ -1805,7 +1805,7 @@ fn text_work_bounds_the_codes_read() {
     );
     let type0 = resource_pdf(
         "/Font << /F 5 0 R >>",
-        content,
+        content.as_bytes(),
         &[
             b"<< /Type /Font /Subtype /Type0 /BaseFont /X /Encoding /UniGB-UCS2-H \
               /ToUnicode 6 0 R >>"
@@ -1813,16 +1813,14 @@ fn text_work_bounds_the_codes_read() {
             stream_obj("", cmap.as_bytes()),
         ],
     );
-    assert!(out_of_text_work(text_with_work_left(&type0, 2000)));
+    assert!(out_of_text_work(text_with_work_left(&type0, 20_000)));
     let simple = resource_pdf(
         "/Font << /F 5 0 R >>",
-        content,
+        content.as_bytes(),
         &[b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec()],
     );
-    assert_eq!(
-        text_with_work_left(&simple, 2000).unwrap(),
-        "abcdefghij\n"
-    );
+    let text = text_with_work_left(&simple, 20_000).unwrap();
+    assert_eq!(text, format!("{}\n", "a".repeat(200)));
 }
 
 #[test]
