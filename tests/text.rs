@@ -42,6 +42,11 @@ fn document(page: &str, content: &str, font: &str, extra: &[String]) -> Vec<u8> 
         font.to_string(),
     ];
     bodies.extend_from_slice(extra);
+    pdf(&bodies)
+}
+
+/// A PDF whose objects 1.. are `bodies`; object 1 is the catalog.
+fn pdf(bodies: &[String]) -> Vec<u8> {
     let mut buf = String::from("%PDF-1.7\n");
     let mut offsets = Vec::new();
     for (i, body) in bodies.iter().enumerate() {
@@ -128,6 +133,34 @@ fn a_damaged_page_is_skipped() {
         ..PageText::default()
     };
     assert_eq!(pages, [page]);
+}
+
+/// The three pages are one that reads, one whose only content stream does not decode, and a blank
+/// one: the second does not fail the call, and is not taken for the third.
+#[test]
+fn a_page_that_cannot_be_decoded_is_not_a_blank_page() {
+    let page = |contents: &str| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] {contents} \
+             /Resources << /Font << /F1 8 0 R >> >> >>"
+        )
+    };
+    let data = pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>".to_string(),
+        page("/Contents 6 0 R"),
+        page("/Contents 7 0 R"),
+        page(""),
+        stream("BT /F1 12 Tf 72 700 Td (body) Tj ET"),
+        CORRUPT.to_string(),
+        HELVETICA.to_string(),
+    ]);
+    let want = [("body\n", false), ("", true), ("", false)].map(|(text, skipped)| PageText {
+        text: text.to_string(),
+        unmapped: 0,
+        skipped,
+    });
+    assert_eq!(run(&data, &Limits::default()).unwrap(), want);
 }
 
 #[test]

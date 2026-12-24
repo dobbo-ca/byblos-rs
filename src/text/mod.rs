@@ -38,13 +38,15 @@ pub struct PageText {
     /// stream that failed its integrity check (dropped, cut short, or only its checksum wrong);
     /// a `Do` in the page's content, or in its appearances, that did not resolve.
     pub unmapped: u64,
-    /// [`inspect::inspect`] gave this page an Error diagnostic; `text` is empty.
+    /// The page could not be decoded ([`inspect::inspect`] gives it an Error diagnostic), so
+    /// `text` is empty. False for a blank page.
     pub skipped: bool,
 }
 
 /// The text of every page of `data`, one entry each. Text drawn by forms, by annotation
 /// appearances and in the invisible rendering mode is included; glyphs that start outside the
-/// MediaBox are not. A line ending in a hyphen loses it and runs on into the next.
+/// MediaBox are not. A line ending in a hyphen loses it and runs on into the next. A page that
+/// cannot be decoded does not fail the call: its entry has [`PageText::skipped`] set.
 ///
 /// # Errors
 /// As [`inspect::inspect`]; [`Error::Limit`] `operands` when a text operator had more than
