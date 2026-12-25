@@ -43,8 +43,8 @@ fn to_gray(c: Color) -> u8 {
     }
 }
 
-/// An `n`-element zeroed `i64` buffer; the caller has already checked `n` against the budget.
-fn alloc_i64(n: usize) -> Result<Vec<i64>> {
+/// An `n`-element zeroed buffer; the caller has already checked `n` against the budget.
+fn alloc_cells(n: usize) -> Result<Vec<u32>> {
     let mut v = Vec::new();
     v.try_reserve_exact(n)?;
     v.resize(n, 0);
@@ -52,21 +52,36 @@ fn alloc_i64(n: usize) -> Result<Vec<i64>> {
 }
 
 /// One row of an integral image: `cur[x + 1] = prev[x + 1] + (vals[0] + ... + vals[x])`.
-/// `cur[0]` stays 0 (the all-zero border column).
-fn integral_row(prev: &[i64], cur: &mut [i64], vals: impl Iterator<Item = i64>) {
-    let mut row = 0i64;
+/// `cur[0]` stays 0 (the all-zero border column). The sums wrap modulo 2^32; a window's sum is
+/// under 2^31, so the wrapping difference of four corners is that sum exactly.
+fn integral_row(prev: &[u32], cur: &mut [u32], vals: impl Iterator<Item = u32>) {
+    let mut row = 0u32;
     for ((c, p), v) in cur.iter_mut().skip(1).zip(prev.iter().skip(1)).zip(vals) {
         row = row.wrapping_add(v);
         *c = p.wrapping_add(row);
     }
 }
 
+/// Whether grey value `g` is ink in a window of `n` pixels with sum `s` and sum of squares `sq`.
+#[inline(always)]
+fn is_ink(g: u8, s: u32, sq: u32, n: f64) -> bool {
+    let mean = f64::from(s as i32) / n;
+    let mut variance = f64::from(sq as i32) / n - mean * mean;
+    if variance < 0.0 {
+        variance = 0.0; // guards float rounding at near-uniform windows
+    }
+    let stddev = variance.sqrt();
+
+    let threshold = mean * (1.0 + K * (stddev / R - 1.0));
+    f64::from(g) < threshold
+}
+
 /// `Sauvola`: binarises `img` by local adaptive thresholding (window 31, k 0.5, r 128) and
 /// returns a [`Bitmap`] with set bits for ink. Any [`Image`] is accepted; it is converted to
 /// grey the way Go's `image.Gray.Set` does, reading the pixels at the image's own bounds.
 ///
-/// Limits: the grey copy, the two `(w + 1) x (h + 1)` integral images of `i64` and the output
-/// bitmap together are checked against `limits.max_alloc` before any is allocated. `cancel` is
+/// Limits: the grey copy, the two `(w + 1) x (h + 1)` integral images (counted at 8 bytes a
+/// cell; they hold 4) and the output bitmap together are checked against `limits.max_alloc` before any is allocated. `cancel` is
 /// checked once per row in each pass.
 ///
 /// # Errors
@@ -109,11 +124,11 @@ pub fn sauvola(img: &Image, limits: &Limits, cancel: &AtomicBool) -> Result<Bitm
     // sum and sum_sq are (w+1) x (h+1) integral images, 1-indexed so row and column 0 are the
     // all-zero border: sum[y][x] is the total (sum_sq the total of squares) of every pixel with
     // row < y and column < x.
-    let mut sum = alloc_i64(cells)?;
-    let mut sum_sq = alloc_i64(cells)?;
+    let mut sum = alloc_cells(cells)?;
+    let mut sum_sq = alloc_cells(cells)?;
     for (y, grow) in gray.chunks_exact(w).enumerate() {
         check_cancel(cancel)?;
-        let vals = || grow.iter().map(|&v| i64::from(v));
+        let vals = || grow.iter().map(|&v| u32::from(v));
         let (done, rest) = sum.split_at_mut((y + 1) * iw);
         integral_row(&done[y * iw..], &mut rest[..iw], vals());
         let (done, rest) = sum_sq.split_at_mut((y + 1) * iw);
@@ -121,31 +136,64 @@ pub fn sauvola(img: &Image, limits: &Limits, cancel: &AtomicBool) -> Result<Bitm
     }
 
     let mut out = Bitmap::new(w, h, limits)?;
+    let stride = out.stride;
     let half = WINDOW_SIZE / 2;
-    for y in 0..h {
+    // Columns lo..hi have a window that no side of the image clips.
+    let lo = half.min(w);
+    let hi = w.saturating_sub(half).max(lo);
+    let mut ink = limits.alloc_zeroed(w)?;
+    for (y, (grow, bits)) in gray
+        .chunks_exact(w)
+        .zip(out.pix.chunks_exact_mut(stride))
+        .enumerate()
+    {
         check_cancel(cancel)?;
         let y0 = y.saturating_sub(half);
         let y1 = h.min(y + half + 1);
-        for x in 0..w {
+        let (top, bottom) = (&sum[y0 * iw..][..iw], &sum[y1 * iw..][..iw]);
+        let (top_sq, bottom_sq) = (&sum_sq[y0 * iw..][..iw], &sum_sq[y1 * iw..][..iw]);
+        let window = |row: &[u32], above: &[u32], x0: usize, x1: usize| {
+            row[x1]
+                .wrapping_sub(above[x1])
+                .wrapping_sub(row[x0])
+                .wrapping_add(above[x0])
+        };
+        for x in (0..lo).chain(hi..w) {
             let x0 = x.saturating_sub(half);
             let x1 = w.min(x + half + 1);
             let n = ((x1 - x0) as i64) * ((y1 - y0) as i64);
-
-            let s = sum[y1 * iw + x1] - sum[y0 * iw + x1] - sum[y1 * iw + x0] + sum[y0 * iw + x0];
-            let sq = sum_sq[y1 * iw + x1] - sum_sq[y0 * iw + x1] - sum_sq[y1 * iw + x0]
-                + sum_sq[y0 * iw + x0];
-
-            let mean = s as f64 / n as f64;
-            let mut variance = sq as f64 / n as f64 - mean * mean;
-            if variance < 0.0 {
-                variance = 0.0; // guards float rounding at near-uniform windows
+            let s = window(bottom, top, x0, x1);
+            let sq = window(bottom_sq, top_sq, x0, x1);
+            ink[x] = u8::from(is_ink(grow[x], s, sq, n as f64));
+        }
+        // The unclipped columns: one window size, and slices of one length, so the loop
+        // vectorises.
+        let len = hi - lo;
+        if len > 0 {
+            let n = (WINDOW_SIZE * (y1 - y0)) as f64;
+            let (tl, tr) = (&top[..len], &top[WINDOW_SIZE..][..len]);
+            let (bl, br) = (&bottom[..len], &bottom[WINDOW_SIZE..][..len]);
+            let (tl_sq, tr_sq) = (&top_sq[..len], &top_sq[WINDOW_SIZE..][..len]);
+            let (bl_sq, br_sq) = (&bottom_sq[..len], &bottom_sq[WINDOW_SIZE..][..len]);
+            let (grey, ink) = (&grow[lo..hi], &mut ink[lo..hi]);
+            for i in 0..len {
+                let s = br[i]
+                    .wrapping_sub(tr[i])
+                    .wrapping_sub(bl[i])
+                    .wrapping_add(tl[i]);
+                let sq = br_sq[i]
+                    .wrapping_sub(tr_sq[i])
+                    .wrapping_sub(bl_sq[i])
+                    .wrapping_add(tl_sq[i]);
+                ink[i] = u8::from(is_ink(grey[i], s, sq, n));
             }
-            let stddev = variance.sqrt();
-
-            let threshold = mean * (1.0 + K * (stddev / R - 1.0));
-            if f64::from(gray[y * w + x]) < threshold {
-                out.set(x as i64, y as i64, 1);
+        }
+        for (byte, eight) in bits.iter_mut().zip(ink.chunks(8)) {
+            let mut v = 0u8;
+            for (i, &set) in eight.iter().enumerate() {
+                v |= set << (7 - i);
             }
+            *byte = v;
         }
     }
     Ok(out)
@@ -375,5 +423,31 @@ mod tests {
             sauvola(&img, &tight, &c),
             Err(Error::Alloc { .. })
         ));
+    }
+
+    // The row loops against the definition, at sizes around the window's: narrower, equal, one
+    // over, and wide enough for unclipped columns.
+    #[test]
+    fn matches_the_per_pixel_definition() {
+        for (w, h) in [(1, 1), (15, 40), (30, 3), (31, 31), (32, 33), (77, 45)] {
+            let mut img = gray_uniform(w, h, 0);
+            for (i, p) in img.pix.iter_mut().enumerate() {
+                *p = (i * 97 % 251) as u8;
+            }
+            let bm = run(&Image::Gray(img.clone())).unwrap();
+            for y in 0..h {
+                for x in 0..w {
+                    let (mut n, mut s, mut sq) = (0u32, 0u32, 0u32);
+                    for wy in (y - 15).max(0)..(y + 16).min(h) {
+                        for wx in (x - 15).max(0)..(x + 16).min(w) {
+                            let v = u32::from(img.pix[(wy * w + wx) as usize]);
+                            (n, s, sq) = (n + 1, s + v, sq + v * v);
+                        }
+                    }
+                    let want = is_ink(img.pix[(y * w + x) as usize], s, sq, f64::from(n));
+                    assert_eq!(bm.get(x, y), u8::from(want), "{w}x{h} at ({x},{y})");
+                }
+            }
+        }
     }
 }
