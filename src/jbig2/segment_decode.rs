@@ -424,6 +424,42 @@ pub fn decode_generic_region_segment(
 /// what T.88 6.2.4 requires of a region that overruns its page. `op` has already been validated
 /// as 0-4 by [`parse_region_info`].
 pub fn composite(page: &mut Bitmap, region: &Bitmap, x0: i64, y0: i64, op: u8) {
+    // A region as wide as the page at x = 0, the usual page-sized generic region, combines whole
+    // bytes. The page's bits past `width` are kept, as the per-pixel loop keeps them.
+    let stride = page.width.div_ceil(8);
+    if x0 == 0
+        && stride > 0
+        && region.width == page.width
+        && (page.stride, region.stride) == (stride, stride)
+    {
+        let tail = 0xFFu8 << ((8 - page.width % 8) % 8);
+        for (y, src) in region
+            .pix
+            .chunks_exact(stride)
+            .take(region.height)
+            .enumerate()
+        {
+            let Some(dst) = usize::try_from(y0 + y as i64)
+                .ok()
+                .filter(|&py| py < page.height)
+                .and_then(|py| page.pix.chunks_exact_mut(stride).nth(py))
+            else {
+                continue;
+            };
+            for (i, (d, &s)) in dst.iter_mut().zip(src).enumerate() {
+                let v = match op {
+                    0 => *d | s,
+                    1 => *d & s,
+                    2 => *d ^ s,
+                    3 => !(*d ^ s),
+                    _ => s,
+                };
+                let mask = if i + 1 == stride { tail } else { 0xFF };
+                *d = (v & mask) | (*d & !mask);
+            }
+        }
+        return;
+    }
     for y in 0..region.height as i64 {
         let py = y0 + y;
         if !(0..page.height as i64).contains(&py) {

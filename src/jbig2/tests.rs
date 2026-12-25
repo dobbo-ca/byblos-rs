@@ -2966,3 +2966,38 @@ fn strict_decode_stops_at_the_work_it_is_given() {
     let (_, work) = strict_decode(&[], &s, &lim(), i64::MAX, &NO_CANCEL).unwrap();
     assert!(work >= 80_000, "{work}");
 }
+
+#[test]
+fn composite_full_width_matches_the_pixel_rule() {
+    let fill = |w: usize, h: usize, seed: usize| {
+        let mut b = new_bitmap(w, h, &lim()).unwrap();
+        for y in 0..h {
+            for x in 0..w {
+                b.set(
+                    x as i64,
+                    y as i64,
+                    u8::from((x * 7 + y * 5 + seed) % 3 == 0),
+                );
+            }
+        }
+        b
+    };
+    for w in [1, 8, 9, 23] {
+        for y0 in [-2i64, 0, 3] {
+            for op in 0..5 {
+                let (page, region) = (fill(w, 6, 0), fill(w, 4, 1));
+                let mut want = page.clone();
+                for y in 0..4 {
+                    for x in 0..w as i64 {
+                        let (s, d) = (region.get(x, y), page.get(x, y0 + y));
+                        let v = [d | s, d & s, d ^ s, 1 - (d ^ s), s][usize::from(op)];
+                        want.set(x, y0 + y, v);
+                    }
+                }
+                let mut got = page.clone();
+                super::segment_decode::composite(&mut got, &region, 0, y0, op);
+                assert_eq!(got, want, "w {w} y0 {y0} op {op}");
+            }
+        }
+    }
+}
