@@ -1,0 +1,17 @@
+name: tmp-arm64-perf
+on:
+  push:
+    branches: [tmp-arm64-perf-ae0a]
+permissions:
+  contents: read
+jobs:
+  ab:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup toolchain install 1.101.0 --profile minimal
+      - run: sh tmp-bench/run.sh
