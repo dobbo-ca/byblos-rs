@@ -9,6 +9,7 @@ repositories.
 |---|---|
 | `img2pdf/` | `testdata/img2pdf/` of byblos at 086b88b, copied unchanged (144 files: PNG, JPEG and JP2 fixtures, the `r4/` and `r5/` generations, `gen.py`, and `oracle.json`, the img2pdf results the tests compare with). |
 | `jbig2/` | `testdata/jbig2/` of byblos: the 11 `.jb2` goldens and `symbol-page.pbm`. |
+| `jpx/` | `ga8_53.j2k` (gray and opacity) and `g48x40_16_53.j2k` (16 bits) of jp2k-rs `tests/data` at `d496925` (Apache-2.0): synthetic gradients, copied unchanged. |
 | `straighten/` | `testdata/straighten/` of byblos: `contract.json`, `contract.pdf`. |
 | `png/` | `src/image/png/testdata/` of Go 1.27.4: the `gray-gradient` and `invalid-*` files and the 35 `pngsuite/` PNGs with their `.sng` goldens that Go's `reader_test.go` uses (the pngsuite files are from libpng.org; see `pngsuite/README.original`). |
 | `oracle/poppler.json` | `testdata/oracle/poppler.json` of byblos: poppler results for the corpus. |

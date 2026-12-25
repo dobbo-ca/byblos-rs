@@ -1,7 +1,7 @@
 # CI image: every check runs inside this BuildKit build, so a GitHub-hosted runner needs only Docker.
 # The aarch64 stages (arm64, parity-arm64) and the fuzz stage on aarch64 build natively on
 # ubuntu-24.04-arm.
-# The crate depends on four public dobbo-ca ports (pdf-rs, jpeg-rs, deflate-rs, png-rs) by git
+# The crate depends on five public dobbo-ca ports (pdf-rs, jpeg-rs, deflate-rs, png-rs, jp2k-rs) by git
 # rev. They are fetched once in the `deps` stage; every later step runs offline.
 # Every tool is installed in a stage before `COPY . .`, so a new commit does not install it again,
 # and the fetch runs from the manifests and lockfiles alone, so a commit that leaves them alone

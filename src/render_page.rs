@@ -2,7 +2,7 @@
 //!
 //! [`render_page`] rasterises one page to an RGBA image whose long edge is `long_edge_px`
 //! pixels. It is thumbnail fidelity: recognisable rather than faithful. There is no colour
-//! management, no transparency group, no shading and no JBIG2 or JPX image XObject; a page
+//! management, no transparency group, no shading and no JBIG2 image XObject; a page
 //! element this stage cannot draw is skipped and the rest of the page still renders. Do not
 //! store the result as a rendition of the page; it is for looking at.
 //!
@@ -24,6 +24,7 @@
 //! * Go's `reserveDCT` also reserved the decode's memory from the process pool. Here the real
 //!   allocations are charged to `max_alloc` (docs/go-differences.md), so only its refusals stay:
 //!   a JPEG whose frame is over the pixel cap or disagrees with the image dictionary is skipped.
+//! * JPX images are drawn, with their masks; Go skips them.
 //! * `%g` of the crop box sides is `format_g_exp`: shortest digits, exponent form below 1e-4 and from 1e6.
 
 use crate::content::BBox;
@@ -33,6 +34,7 @@ use crate::go::fmt::format_g;
 use crate::image::{self, Image, Rgba};
 use crate::limits::{Limits, check_cancel, mul_sat};
 use crate::pdfdoc::{self, Doc, DocEnv};
+use crate::render::archival::jpx_image;
 use crate::render::page::{self as render, PageParams, RenderImage};
 use crate::render::text::Font;
 use std::sync::atomic::AtomicBool;
@@ -104,26 +106,36 @@ pub fn render_page(
         .charge((cw as u64).saturating_mul(ch as u64).saturating_mul(4))?;
     // Both resolvers read the one document, so it sits in the `RefCell` of a `DocEnv`.
     let env = DocEnv::new(&mut d);
-    let mut images = |name: &[u8]| env.with(|d| render_image(d, scope, name, limits));
+    let mut images = |name: &[u8]| env.with(|d| render_image(d, scope, name, limits, cancel));
     let mut fonts = |name: &[u8]| env.with(|d| render_font(d, scope, name));
-    render::page(
+    let img = render::page(
         &p.content,
         &params,
         Some(&mut images),
         Some(&mut fonts),
         limits,
         cancel,
-    )
+    )?;
+    // An image that a set flag stopped was skipped.
+    check_cancel(cancel)?;
+    Ok(img)
 }
 
 /// `renderImages`: resolves a `Do` operand to a decoded image XObject through the same seam the
 /// extract path uses, [`Doc::raw_image`] then [`image::decode`].
 ///
 /// `None` skips the draw and leaves the rest of the page renderable, which is what makes a codec
-/// byblos does not decode a missing element rather than a failed page. JBIG2 and JPX are refused
+/// byblos does not decode a missing element rather than a failed page. JBIG2 and JPX are told apart
 /// here by name: `raw_image` hands both back as opaque bytes with a file type and no error, so
-/// `image::decode` would be asked to guess at them.
-fn render_image(d: &mut Doc, scope: i64, name: &[u8], limits: &Limits) -> Option<RenderImage> {
+/// `image::decode` would be asked to guess at them. JPX is drawn as `flatten_page` draws it, which
+/// Go does not (docs/go-differences.md), and JBIG2 is skipped.
+fn render_image(
+    d: &mut Doc,
+    scope: i64,
+    name: &[u8],
+    limits: &Limits,
+    cancel: &AtomicBool,
+) -> Option<RenderImage> {
     // Go passes context.Background() to RawImage, reserveDCT and image.Decode.
     let never = AtomicBool::new(false);
     let xo = d.xobject(scope, name)?;
@@ -131,7 +143,18 @@ fn render_image(d: &mut Doc, scope: i64, name: &[u8], limits: &Limits) -> Option
         return None;
     }
     let (data, file_type) = d.raw_image(&never, xo.id).ok()?;
-    if file_type == "jbig2" || file_type == "jpx" {
+    if file_type == "jpx" {
+        drop(data);
+        let info = d.image_info(xo.id)?;
+        let size = (info.width, info.height);
+        let sd = d.streams.get(&xo.id)?.clone();
+        return Some(RenderImage {
+            data: Image::Rgba(jpx_image(d, sd, size, cancel)?),
+            stencil: false,
+            invert: false,
+        });
+    }
+    if file_type == "jbig2" {
         return None;
     }
     reserve_dct(d, &data, xo.id, limits)?;
@@ -400,6 +423,66 @@ mod tests {
         // (20,180)-(220,380).
         assert!(!is_white(&img, 50, 80), "the whole page was abandoned");
         assert!(is_white(&img, 100, 300), "the corrupt image drew something");
+    }
+
+    const JPX: &[u8] = include_bytes!("../tests/data/img2pdf/dpi-300x150.jp2");
+
+    #[test]
+    fn a_jpx_image_is_drawn() {
+        let (lim, never) = (Limits::default(), AtomicBool::new(false));
+        let (image, _) = crate::embed::embed_jp2(JPX, &lim).unwrap();
+        let page = BuildPage {
+            image,
+            width_pt: 48.0,
+            height_pt: 36.0,
+            ..BuildPage::default()
+        };
+        let pdf = build_pdf(&[page], &lim, &never).unwrap();
+        let png = include_bytes!("../tests/data/img2pdf/dpi-300x150.png");
+        let want = image::decode(png, &lim, &never).unwrap();
+        let img = Image::Rgba(render_px(&pdf, 1, 48).unwrap());
+        for (x, y) in (0..36).flat_map(|y| (0..48).map(move |x| (x, y))) {
+            assert_eq!(img.rgba_at(x, y), want.rgba_at(x, y), "{x},{y}");
+        }
+    }
+
+    /// The page is red, and the image has a soft mask of one sample.
+    #[test]
+    fn a_jpx_image_keeps_its_soft_mask() {
+        let pixel = |space: &str, alpha: u8| {
+            let dict = "/Type /XObject /Subtype /Image /Width";
+            let pdf = assemble(&[
+                b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 48 36] \
+                  /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>"
+                    .to_vec(),
+                stream("", b"1 0 0 rg 0 0 48 36 re f 48 0 0 36 0 0 cm /Im0 Do"),
+                stream(
+                    &format!(
+                        "{dict} 48 /Height 36 /ColorSpace /{space} /Filter /JPXDecode /SMask 6 0 R"
+                    ),
+                    JPX,
+                ),
+                stream(
+                    &format!("{dict} 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8"),
+                    &[alpha],
+                ),
+            ]);
+            let img = render_px(&pdf, 1, 48).unwrap();
+            <[u8; 4]>::try_from(img.pixel(24, 2).unwrap()).unwrap()
+        };
+        let red = [255, 0, 0, 255];
+        let [r, g, b, _] = pixel("DeviceRGB", 255);
+        assert!(b > 200 && r < 50 && g < 50, "{r} {g} {b}");
+        assert_eq!(pixel("DeviceRGB", 0), red);
+        let half = pixel("DeviceRGB", 128);
+        for (got, [over, under]) in half.into_iter().zip([[r, 255], [g, 0], [b, 0]]) {
+            let want = (u32::from(over) * 128 + u32::from(under) * 127) / 255;
+            assert!(u32::from(got).abs_diff(want) <= 2, "{half:?}");
+        }
+        // One that cannot be drawn is skipped.
+        assert_eq!(pixel("DeviceCMYK", 255), red);
     }
 
     /// One line per standard-14 font, none embedded and none with `/Widths`.
