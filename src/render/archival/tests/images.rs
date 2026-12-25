@@ -553,7 +553,7 @@ fn images_that_cannot_be_drawn_are_refused() {
             format!("{gray} /Filter [/DCTDecode /FlateDecode]"),
             "image-data",
         ),
-        (format!("{gray} /Filter /JPXDecode"), "jpx"),
+        (format!("{gray} /Filter /JPXDecode"), "image-data"),
         // Colour spaces.
         (format!("{one} /ColorSpace /Pattern"), "pattern"),
         (format!("{one} /ColorSpace /Named"), "color-space"),
@@ -753,4 +753,218 @@ fn jpegs_with_damage_that_no_decoder_reports_are_refused() {
     other[sos + 4] = 3;
     other.drain(sos + 11..sos + 13);
     assert_eq!(try_draw(FILL, cmyk, &other, &[]), refused("image-data"));
+}
+
+/// 48 x 36, RGB and lossless, with the PNG of the same samples.
+const JPX_RGB: &[u8] = include_bytes!("../../../../tests/data/img2pdf/dpi-300x150.jp2");
+const PNG_RGB: &[u8] = include_bytes!("../../../../tests/data/img2pdf/dpi-300x150.png");
+/// 16 x 12: one gradient in RGB, in CMYK and in gray.
+const JPX_SMALL: &[u8] = include_bytes!("../../../../tests/data/img2pdf/rgb.jp2");
+const JPX_CMYK: &[u8] = include_bytes!("../../../../tests/data/img2pdf/cmyk.jp2");
+const JPX_GRAY: &[u8] = include_bytes!("../../../../tests/data/img2pdf/gray.jp2");
+
+/// The JPX image `data` of `w` by `h`, a point to a sample.
+fn try_jpx(dict: &str, data: &[u8], (w, h): (i64, i64)) -> Result<Flat> {
+    let page = format!("{IMAGE} /MediaBox [0 0 {w} {h}]");
+    let dict = format!("/Width {w} /Height {h} /Filter /JPXDecode {dict}");
+    let content = format!("{w} 0 0 {h} 0 0 cm /I Do");
+    try_flat(&page, &content, &[image(&dict, data)])
+}
+
+/// Every pixel, row by row.
+fn jpx(dict: &str, data: &[u8], size: (i64, i64)) -> Vec<[u8; 3]> {
+    let f = try_jpx(dict, data, size).unwrap_or_else(|e| panic!("{dict}: {e}"));
+    let row = |y| (0..size.0).map(move |x| (x, y));
+    let all = (0..size.1).flat_map(row);
+    all.map(|(x, y)| rgb(&f, x, y)).collect()
+}
+
+fn position(data: &[u8], what: &[u8]) -> usize {
+    data.windows(what.len()).position(|w| w == what).unwrap()
+}
+
+/// The JP2 file `data` with one more box at the end of its header.
+fn with_box(data: &[u8], kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let at = position(data, b"jp2h") - 4;
+    let size = u32::from_be_bytes(data[at..at + 4].try_into().unwrap());
+    let more = body.len() as u32 + 8;
+    let end = at + size as usize;
+    let mut out = data[..at].to_vec();
+    out.extend_from_slice(&(size + more).to_be_bytes());
+    out.extend_from_slice(&data[at + 4..end]);
+    out.extend_from_slice(&more.to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(body);
+    out.extend_from_slice(&data[end..]);
+    out
+}
+
+/// The roles of the components: each has its number, its type and the colour it is for.
+fn with_roles(data: &[u8], roles: &[[u16; 3]]) -> Vec<u8> {
+    let mut body = (roles.len() as u16).to_be_bytes().to_vec();
+    body.extend(roles.iter().flatten().flat_map(|v| v.to_be_bytes()));
+    with_box(data, b"cdef", &body)
+}
+
+#[test]
+fn jpx_images() {
+    let (lim, never) = (Limits::default(), AtomicBool::new(false));
+    let png = crate::image::decode(PNG_RGB, &lim, &never).unwrap();
+    let at = |i: i64| {
+        let (r, g, b, _) = png.rgba_at(i % 48, i / 48);
+        [r, g, b].map(|v| (v >> 8) as u8)
+    };
+    let want: Vec<[u8; 3]> = (0..48 * 36).map(at).collect();
+    let size = (48, 36);
+    let codestream = &JPX_RGB[position(JPX_RGB, &[0xff, 0x4f, 0xff, 0x51])..];
+    let ignored = "/ColorSpace /DeviceRGB /BitsPerComponent 1 /Decode [1 0 1 0 1 0]";
+    for dict in ["", "/ColorSpace /DeviceRGB", ignored] {
+        assert_eq!(jpx(dict, JPX_RGB, size), want, "{dict}");
+        assert_eq!(jpx(dict, codestream, size), want, "{dict}, no boxes");
+    }
+
+    // The colour space of the dictionary counts: an ICC profile, and sYCC.
+    let colr = position(JPX_RGB, b"colr") + 4;
+    for (at, v) in [(colr, 2), (colr + 6, 18)] {
+        let mut other = JPX_RGB.to_vec();
+        other[at] = v;
+        assert_eq!(jpx("/ColorSpace /DeviceRGB", &other, size), want);
+        assert_eq!(try_jpx("", &other, size), refused("color-space"));
+    }
+
+    // Blue first.
+    let data = with_roles(JPX_RGB, &[[0, 0, 3], [1, 0, 2], [2, 0, 1]]);
+    let turned: Vec<_> = want.iter().map(|&[r, g, b]| [b, g, r]).collect();
+    assert_ne!(turned, want);
+    assert_eq!(jpx("/ColorSpace /DeviceRGB", &data, size), turned);
+
+    // An index is not scaled, and no colour of the palette is mixed with another.
+    let size = (16, 12);
+    let gray = jpx("/ColorSpace /DeviceGray", JPX_GRAY, size);
+    assert!(gray[0][0] < 100 && gray[191][0] > 150);
+    let palette: String = (0..=255).rev().map(|v| format!("{v:02x}")).collect();
+    let dict = format!("/ColorSpace [/Indexed /DeviceGray 255 <{palette}>]");
+    let back: Vec<_> = gray.iter().map(|p| p.map(|v| 255 - v)).collect();
+    assert_eq!(jpx(&dict, JPX_GRAY, size), back);
+
+    // As a soft mask of red.
+    let mask = "/Width 16 /Height 12 /ColorSpace /DeviceGray /Filter /JPXDecode";
+    let page = format!("{IMAGE} /MediaBox [0 0 16 12]");
+    let objs = [
+        image(&format!("{ONE_RED} /SMask 6 0 R"), &RED),
+        image(mask, JPX_GRAY),
+    ];
+    let f = try_flat(&page, "16 0 0 12 0 0 cm /I Do", &objs).unwrap();
+    for (x, y) in [(0, 0), (7, 5), (15, 11)] {
+        let [v, ..] = back[(y * 16 + x) as usize];
+        assert_eq!(rgb(&f, x, y), [255, v, v]);
+    }
+}
+
+#[test]
+fn jpx_inks_and_opacity_are_told_apart() {
+    let size = (16, 12);
+    let want = jpx("", JPX_SMALL, size);
+    assert_eq!(jpx("/ColorSpace /DeviceCMYK", JPX_CMYK, size), want);
+    assert_eq!(jpx("", JPX_CMYK, size), want);
+    let space = "/ColorSpace /DeviceRGB";
+    assert_eq!(try_jpx(space, JPX_CMYK, size), refused("image-data"));
+
+    // The same components as three colours and an opacity, which has no part in it.
+    let roles = [[0, 0, 1], [1, 0, 2], [2, 0, 3], [3, 1, 0]];
+    let data = with_roles(JPX_CMYK, &roles);
+    let inks: Vec<_> = want.iter().map(|p| p.map(|v| 255 - v)).collect();
+    assert_eq!(jpx(space, &data, size), inks);
+    let got = try_jpx("/ColorSpace /DeviceCMYK", &data, size);
+    assert_eq!(got, refused("image-data"));
+    let got = try_jpx(&format!("{space} /SMaskInData 1"), &data, size);
+    assert_eq!(got, refused("soft-mask"));
+
+    // Multiplied by the opacity, a colour that is missing, a component named twice, and one that
+    // is not there.
+    for (i, role) in [
+        (3, [3, 2, 0]),
+        (2, [2, 0, 4]),
+        (3, [2, 1, 0]),
+        (3, [4, 1, 0]),
+    ] {
+        let mut roles = roles;
+        roles[i] = role;
+        let data = with_roles(JPX_CMYK, &roles);
+        assert_eq!(try_jpx(space, &data, size), refused("jpx"), "{role:?}");
+    }
+
+    // Gray and opacity: 16 levels to a column and 5 to a row.
+    let codestream = include_bytes!("../../../../tests/data/jpx/ga8_53.j2k");
+    let gray = "/ColorSpace /DeviceGray";
+    assert_eq!(try_jpx(gray, codestream, size), refused("image-data"));
+    let mut data = JPX_GRAY[..position(JPX_GRAY, b"jp2c") - 4].to_vec();
+    data.extend_from_slice(b"\0\0\0\0jp2c");
+    data.extend_from_slice(codestream);
+    let data = with_roles(&data, &[[0, 0, 1], [1, 1, 0]]);
+    let got = jpx(gray, &data, size);
+    let levels: Vec<u8> = (0..64).map(|i| i % 16 * 16 + i / 16 * 5).collect();
+    assert_eq!(got[..64], grays(&levels));
+}
+
+#[test]
+fn a_jpx_image_of_16_bits() {
+    let data = include_bytes!("../../../../tests/data/jpx/g48x40_16_53.j2k");
+    let got = jpx("/ColorSpace /DeviceGray", data, (48, 40));
+    // 0x0603, 0x2073, 0x2f73 and 0x49e3.
+    let corners = [0, 47, 39 * 48, 40 * 48 - 1].map(|i| got[i]);
+    assert_eq!(corners[..], grays(&[6, 32, 47, 74]));
+}
+
+#[test]
+fn jpx_images_that_cannot_be_drawn_are_refused() {
+    let (size, space) = ((16, 12), "/ColorSpace /DeviceRGB");
+    let cases = [
+        ("/ColorSpace /DeviceGray", "image-data"),
+        ("/ImageMask true", "jpx"),
+        ("/ColorSpace /DeviceRGB /Mask [0 0 0 0 0 0]", "jpx"),
+    ];
+    for (dict, what) in cases {
+        assert_eq!(try_jpx(dict, JPX_SMALL, size), refused(what), "{dict}");
+    }
+    let got = try_jpx(space, JPX_SMALL, (16, 11));
+    assert_eq!(got, refused("image-data"));
+    let cut = &JPX_SMALL[..JPX_SMALL.len() - 6];
+    assert_eq!(try_jpx(space, cut, size), refused("image-data"));
+    let palette = with_box(JPX_SMALL, b"pclr", &[0; 8]);
+    assert_eq!(try_jpx(space, &palette, size), refused("jpx"));
+
+    // Damage anywhere is refused or drawn, and nothing panics.
+    for i in 0..JPX_SMALL.len() {
+        let mut other = JPX_SMALL.to_vec();
+        other[i] ^= 0xff;
+        let got = try_jpx(space, &other, size);
+        let known = matches!(got, Ok(_) | Err(Error::Unrenderable { .. }));
+        assert!(known, "byte {i}: {:?}", got.err());
+    }
+}
+
+/// The decoder gets what is left of the ledger, and going over it says nothing about the page.
+#[test]
+fn a_jpx_image_keeps_to_the_ledger() {
+    let page = format!("{IMAGE} /MediaBox [0 0 48 36]");
+    let dict = "/Width 48 /Height 36 /Filter /JPXDecode";
+    let with = pdf(&page, "48 0 0 36 0 0 cm /I Do", &[image(dict, JPX_RGB)]);
+    let without = pdf(&page, "", &[image(dict, JPX_RGB)]);
+    let (mut drawn, mut over) = (0, 0);
+    for step in 1..512 {
+        let lim = Limits {
+            max_alloc: step << 12,
+            ..Limits::default()
+        };
+        if flatten_with(without.clone(), 72.0, &lim).is_err() {
+            continue;
+        }
+        match flatten_with(with.clone(), 72.0, &lim) {
+            Ok(_) => drawn += 1,
+            Err(Error::Alloc { .. }) => over += 1,
+            Err(e) => panic!("{} bytes: {e}", lim.max_alloc),
+        }
+    }
+    assert!(drawn > 0 && over > 0, "{drawn} drawn, {over} over");
 }

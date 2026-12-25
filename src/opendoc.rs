@@ -102,14 +102,16 @@ impl Document {
     ///   masks;
     /// - every colour space, tiling patterns and shadings. CMYK is converted the naive way, and an
     ///   ICC profile is taken for the device space with as many components;
-    /// - images in every filter but JPX, with their masks;
+    /// - images in every filter, with their masks;
     /// - text in every rendering mode and in Type 1, TrueType, Type 3 and composite fonts. A simple
     ///   font that is not embedded gets a bundled face when one stands for it;
     /// - the appearance streams of annotations and form fields;
     /// - optional content as the default configuration (`/OCProperties /D`) shows it on a screen.
     ///
     /// It refuses, with the reason in `what`:
-    /// - JPX images, JBIG2 with MMR, Huffman, refinement or halftone coding, CCITT Group 3 in two
+    /// - JPX images with a palette, an opacity that counts (`/SMaskInData`), a colour key,
+    ///   subsampled components, or a size or colours other than their dictionary has;
+    /// - JBIG2 with MMR, Huffman, refinement or halftone coding, CCITT Group 3 in two
     ///   dimensions, and soft masks with a `/Matte`;
     /// - predefined CMaps other than the identities, composite fonts that are not embedded, and a
     ///   code without a glyph;

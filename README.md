@@ -7,7 +7,7 @@ images, stamps an invisible OCR text layer, optimises and linearises, records pr
 renders thumbnails, output-compatible with the Go library. It also extracts the text of each page
 (`text::extract_text`, byblos-rs only). Pure Rust, no `unsafe`
 (`#![forbid(unsafe_code)]`). Apache-2.0; see `NOTICE`. It builds on the pdf-rs, jpeg-rs,
-deflate-rs and png-rs ports ([docs/dependencies.md](docs/dependencies.md)). The port is in progress:
+deflate-rs, png-rs and jp2k-rs ports ([docs/dependencies.md](docs/dependencies.md)). The port is in progress:
 [docs/scope.md](docs/scope.md) is the plan and the order of the waves.
 
 ```toml
@@ -38,7 +38,7 @@ thumbnails of `render_page` do.
 - **Drawn:** paths, clips, every colour space, patterns, shadings, images, embedded Type 1,
   TrueType, Type 3 and composite fonts in every rendering mode, transparency, annotations with an
   appearance stream, and optional content as the default configuration shows it.
-- **Refused:** JPX images, some JBIG2 and CCITT coding modes, predefined CMaps and composite fonts
+- **Refused:** some JPX, JBIG2 and CCITT coding modes, predefined CMaps and composite fonts
   that are not embedded, invisible or clipping Type 3 text, some mixes of transparency with knockout
   or text, overprint of inks, annotations without an appearance that a viewer would draw, layers
   whose state is not settled, damaged input, and pages over a cap.

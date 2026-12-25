@@ -7,6 +7,7 @@ name = "byblos"
 version = "0.1.0"
 dependencies = [
  "deflate",
+ "jp2k",
  "jpeg",
  "pdf",
  "png",
@@ -16,6 +17,11 @@ dependencies = [
 name = "deflate"
 version = "0.1.0"
 source = "git+https://github.com/dobbo-ca/deflate-rs?rev=211232f521f4378efd74f224df2fc05213cec94a#211232f521f4378efd74f224df2fc05213cec94a"
+
+[[package]]
+name = "jp2k"
+version = "0.1.0"
+source = "git+https://github.com/dobbo-ca/jp2k-rs?rev=d496925080fa6e6a869064baf4165db0caffb3c8#d496925080fa6e6a869064baf4165db0caffb3c8"
 
 [[package]]
 name = "jpeg"

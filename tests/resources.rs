@@ -349,6 +349,7 @@ fn cases() -> Vec<Case> {
         ("flatten_page", "fills"),
         ("flatten-strokes", "stroke"),
         ("flatten-images", "images"),
+        ("flatten-jpx", "jpx"),
         ("flatten-text", "text"),
         ("flatten-cid", "cid"),
         ("flatten-annots", "annots"),

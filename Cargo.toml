@@ -14,11 +14,13 @@ publish = false
 # png is the PNG decoder (png-rs, Go image/png behaviour under Profile::Go); png_read adapts its
 # output to Go's image types. It pins its own deflate-rs rev, bumped
 # separately from byblos's.
+# jp2k decodes JPX images for `flatten_page` and `render_page`, without its thread pool.
 [dependencies]
 pdf = { git = "https://github.com/dobbo-ca/pdf-rs", rev = "44c55afe0c3e0f6f3970a2888aa10da68289135b" }
 jpeg = { git = "https://github.com/dobbo-ca/jpeg-rs", rev = "2780b97886555de71628aa3a754e7cc59e4bf78f", default-features = false }
 deflate = { git = "https://github.com/dobbo-ca/deflate-rs", rev = "211232f521f4378efd74f224df2fc05213cec94a" }
 png = { git = "https://github.com/dobbo-ca/png-rs", rev = "31aa8d98dc1b6c5c7c5fab8f94149095520a183a" }
+jp2k = { git = "https://github.com/dobbo-ca/jp2k-rs", rev = "d496925080fa6e6a869064baf4165db0caffb3c8", default-features = false }
 
 # The tests decode and render whole pages; the dependencies run optimised under `cargo test`,
 # this crate keeps overflow checks and debug assertions.

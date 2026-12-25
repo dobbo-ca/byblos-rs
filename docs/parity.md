@@ -129,7 +129,8 @@ differ from Go until a dependency lands a fix. Each group is headed by its root 
 [needs-from-pdf-rs.md](needs-from-pdf-rs.md) item it waits for. The pdf-rs `b2d3a4d` bump fixed
 200 of the 254; of the 54 left, 50 (JPEG decode) no longer had an output on either side, 2 were a
 byblos-rs bug (a non-UTF-8 image `/Filter`), and the last 2 closed with 2.13 at pdf-rs `19019a9`
-(page boundary arrays shorter than four elements). The list is empty now.
+(page boundary arrays shorter than four elements). The three files listed now differ on purpose:
+`render` draws JPX images, which Go skips ([go-differences.md](go-differences.md)).
 `diff.sh` counts a listed file that differs ("known gaps: N of M listed files differ") and does not
 fail on it, but it fails with "gap fixed: <name>" when a listed file exists on either side and now
 matches, so the list stays exact: remove the line in the PR that bumps the dependency.

@@ -9,6 +9,8 @@
 //!
 //! An image is decoded each time it is drawn. `Limits::max_raster_work` bounds the repeats.
 
+mod jpx;
+
 use super::blend::times;
 use super::color::device_space;
 use super::function::MAX_VALUES;
@@ -25,6 +27,8 @@ use pdf::filter::{
 };
 use pdf::object::string::hex_encode;
 use pdf::object::{PdfFilter, StreamDict};
+
+pub(crate) use jpx::jpx_image;
 
 /// How far, in pixels, an edge of an image may lean and still count as upright.
 const LEAN: f64 = 1.0 / 16.0;
@@ -708,9 +712,6 @@ impl Raster<'_> {
     ) -> Flow<Layer> {
         let codec = sd.filter_pipeline.last().map(|f| f.name.clone());
         let codec = codec.as_deref();
-        if codec == Some(JPX) {
-            return refuse("jpx");
-        }
         // A mask that is in the data of the image.
         if self.d.strict_int(&sd.dict, b"SMaskInData")?.unwrap_or(0) != 0 {
             return refuse("soft-mask");
@@ -741,6 +742,12 @@ impl Raster<'_> {
         let (Ok(w), Ok(h)) = (usize::try_from(width), usize::try_from(height)) else {
             return refuse("image-pixels");
         };
+        if codec == Some(JPX) {
+            if inline {
+                return refuse("jpx");
+            }
+            return self.jpx(sd, role, place, (w, h));
+        }
 
         let declared = self.d.strict_int(&sd.dict, b"BitsPerComponent")?;
         let bits = match codec {

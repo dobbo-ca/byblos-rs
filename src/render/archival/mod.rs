@@ -37,6 +37,7 @@ use crate::pdfdoc::{Dict, Doc, Object, StreamDict};
 use blend::{Blend, times};
 use color::{Ink, Space};
 use group::{Canvas, NOTHING, SoftMask};
+pub(crate) use image::jpx_image;
 use layers::Layers;
 use pattern::Source;
 use pdf::{Held, Mem};
@@ -209,6 +210,31 @@ struct State {
 }
 
 impl State {
+    /// What a page starts with, on a canvas of `w` by `h` pixels.
+    fn initial(ctm: Matrix, w: i64, h: i64) -> State {
+        let black = Ink::black();
+        State {
+            ctm,
+            fill: black.clone(),
+            stroke: black,
+            pen: Pen::initial(),
+            overprint: false,
+            stroke_overprint: false,
+            clip: Clip::new(w, h),
+            text: TextState::initial(),
+            fill_alpha: u8::MAX,
+            stroke_alpha: u8::MAX,
+            blend: Blend::Normal,
+            mask: None,
+            alpha_is_shape: false,
+            text_knockout: true,
+            knockout: false,
+            cell: false,
+            uncolored: None,
+            glyph: false,
+        }
+    }
+
     /// Whether a paint at the constant `alpha` replaces what is below it.
     fn plain(&self, alpha: u8) -> bool {
         alpha == u8::MAX && self.blend == Blend::Normal && self.mask.is_none()
@@ -337,50 +363,8 @@ fn draw(d: &mut Doc, page: usize, dpi: f64, cancel: &AtomicBool) -> Flow<Flat> {
 
     let s = p.user_unit * dpi / 72.0;
     let ctm = Matrix([s, 0.0, 0.0, -s, -b.llx * s, b.ury * s]).mul(&display_turn(turn, fw, fh));
-    let black = Ink::black();
-    let base = State {
-        ctm: finite(ctm)?,
-        fill: black.clone(),
-        stroke: black,
-        pen: Pen::initial(),
-        overprint: false,
-        stroke_overprint: false,
-        clip: Clip::new(w, h),
-        text: TextState::initial(),
-        fill_alpha: u8::MAX,
-        stroke_alpha: u8::MAX,
-        blend: Blend::Normal,
-        mask: None,
-        alpha_is_shape: false,
-        text_knockout: true,
-        knockout: false,
-        cell: false,
-        uncolored: None,
-        glyph: false,
-    };
-    let mut r = Raster {
-        d,
-        lim,
-        path_held: mem.charge(0)?,
-        spaces_held: mem.hold(),
-        mem,
-        meter: Meter {
-            used: 0,
-            max: lim.raster_work(),
-            cancel,
-        },
-        points: Budget::new(&lim),
-        bends: Vec::new(),
-        canvas,
-        forms: 0,
-        depth: 0,
-        spaces: HashMap::new(),
-        fonts: HashMap::new(),
-        font_bytes: 0,
-        layers: None,
-        hidden: false,
-        last_stamp: 0,
-    };
+    let base = State::initial(finite(ctm)?, w, h);
+    let mut r = Raster::new(d, lim, mem, canvas, cancel)?;
     // Only `/K` of the page's own /Group is read: the page is an isolated group whatever `/I`
     // says, and also without a /Group (ISO 32000-1 11.4.7).
     r.default_spaces(p.scope)?;
@@ -465,6 +449,40 @@ struct Raster<'a> {
     hidden: bool,
     /// The number of the last paint that was not plain.
     last_stamp: u32,
+}
+
+impl<'a> Raster<'a> {
+    fn new(
+        d: &'a mut Doc,
+        lim: Limits,
+        mem: Mem,
+        canvas: Canvas,
+        cancel: &'a AtomicBool,
+    ) -> Flow<Raster<'a>> {
+        Ok(Raster {
+            d,
+            lim,
+            path_held: mem.charge(0)?,
+            spaces_held: mem.hold(),
+            mem,
+            meter: Meter {
+                used: 0,
+                max: lim.raster_work(),
+                cancel,
+            },
+            points: Budget::new(&lim),
+            bends: Vec::new(),
+            canvas,
+            forms: 0,
+            depth: 0,
+            spaces: HashMap::new(),
+            fonts: HashMap::new(),
+            font_bytes: 0,
+            layers: None,
+            hidden: false,
+            last_stamp: 0,
+        })
+    }
 }
 
 impl Raster<'_> {

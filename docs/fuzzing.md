@@ -81,7 +81,7 @@ Seeds are `tests/fuzz/seeds/<target>/` (committed). Where they come from:
 | `xmp` | XMP packets from the corpus PDFs, and three by hand |
 | `provenance_json` | a record by hand, and edge cases |
 | `tounicode` | a CMap by hand |
-| `flatten` | PDFs by hand: fills, strokes, images, text in simple and in composite fonts, annotations with alpha, colour spaces, blend modes with groups and soft masks, patterns with shadings, Type 3 fonts with stroked and clipping text, and optional content |
+| `flatten` | PDFs by hand: fills, strokes, images (JPX too), text in simple and in composite fonts, annotations with alpha, colour spaces, blend modes with groups and soft masks, patterns with shadings, Type 3 fonts with stroked and clipping text, and optional content |
 | `pdf_function` | functions of each type by hand, in the input layout of the target |
 | `text` | a form with a direct font dictionary drawn 4096 times; `tests/data/text` comes in through `seeds/data` |
 | `sfnt` | the small fonts in `tests/data/sfnt` |

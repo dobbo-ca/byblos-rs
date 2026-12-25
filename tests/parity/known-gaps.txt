@@ -3,3 +3,8 @@
 # docs/go-differences.md entry. diff.sh fails when a listed file matches again, so remove its line
 # in the PR that lands the fix.
 
+# Go's RenderPage skips a JPX image and byblos-rs draws it, on purpose: "JPX images are drawn" in
+# docs/go-differences.md. These lines stay.
+build-fx-img2pdf-dpi-300x150.jp2.pdf.render.out
+build-fx-img2pdf-jp2-3.5.jp2.pdf.render.out
+fx-real-testImage.pdf.render.out

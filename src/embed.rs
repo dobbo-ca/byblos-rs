@@ -1434,7 +1434,7 @@ impl Jp2 {
 /// resolution box, rounded per axis as img2pdf rounds it (zero if none); a `resc` box that is
 /// not 10 bytes, has a zero denominator or gives one zero axis is refused, as img2pdf refuses
 /// it. The pixel cap in `limits` is checked against the `ihdr` before the image is built, so a
-/// forged header is refused as `limit encoded-image-pixels`. byblos does not decode JPX; the
+/// forged header is refused as `limit encoded-image-pixels`. Nothing is decoded here; the
 /// returned image is for `BuildPDF` only.
 ///
 /// # Errors

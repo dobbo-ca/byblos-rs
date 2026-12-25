@@ -123,6 +123,17 @@ difference below says otherwise.
 - **`Document::flatten_page` has no Go counterpart.** It draws all of a page or returns
   `Error::Unrenderable` with the reason; `render_page` keeps Go's skipping. The code is
   `src/render/archival`, and `max_raster_work` is its cap.
+- **JPX images are drawn.** `render_page` and `flatten_page` decode JPEG 2000 with jp2k-rs, so a
+  scan stored that way can be looked at and read. This is deliberately more than Go does: Go's
+  `RenderPage` skips every JPX image. `extract_page_raster` keeps Go's refusal
+  (`unsupported-codec-jpx`), and `upgrade` its capability rules. The `/ColorSpace` of the image
+  dictionary overrides the `colr` box; without one the box is read (sRGB, greyscale, CMYK, or an
+  ICC profile as the device space it is for). The `cdef` box says which components are colours, and
+  an opacity among them is left out. Drawn with its masks. Refused by `flatten_page` and skipped by
+  `render_page`: a palette in the file, `/SMaskInData`, a colour key mask, colours multiplied by
+  the opacity, components of unequal depth or with fewer samples than pixels, regions of interest,
+  a size or a number of colours other than the dictionary has, and a codestream without its end
+  marker. The `render` outputs that differ for this are in `tests/parity/known-gaps.txt`.
 - **The text layer takes any Unicode text.** Go's `StampTextLayer` refuses every rune outside
   printable ASCII; `stamp_text_layer` refuses only control characters
   ([decisions/unicode-text-layer.md](decisions/unicode-text-layer.md)). An ASCII-only layer is
