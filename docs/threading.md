@@ -11,9 +11,8 @@ default, and both outputs must equal Go's.
 
 byblos starts no goroutines in the in-scope packages, so byblos-rs is serial in its own code. The
 value of `max_threads` is passed to pdf-rs and jpeg-rs, which may use it. byblos-rs has no pool
-of its own and names no thread crate (rayon and its crossbeam dependencies are in `Cargo.lock`
-only through pdf-rs and jpeg-rs, see dependencies.md); a lazy shared pool is not
-created.
+of its own and names no thread crate; pdf-rs has no pool either, and jpeg-rs is built without its
+`rayon` feature (see dependencies.md), so no thread is spawned.
 
 ## Nested crates
 

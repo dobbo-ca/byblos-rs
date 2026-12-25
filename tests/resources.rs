@@ -580,28 +580,10 @@ fn measured_peaks() {
     let process_threads = probe.finish().max(os_threads().unwrap_or(0));
     let have_threads = os_threads().is_some();
 
-    // 1 and 0 (which counts as 1) first, so that no pool exists yet.
+    // 1 and 0 (which counts as 1) first, before a call that may start a thread.
     let mut reference: HashMap<(usize, u64), Outcome> = HashMap::new();
     let allocs = [16u64 << 20, 1 << 30];
     for threads in [1usize, 0, 2, default_threads] {
-        if threads == 2 {
-            // jpeg-rs and pdf-rs build a lazy shared pool of `available_parallelism` threads on
-            // the first call that may use one. It must not exist after the 1 and 0 runs. Then
-            // every case runs once at the default so the pools exist, and the baseline of the
-            // runs below holds them.
-            assert!(
-                !jpeg::shared_pool_started() && !pdf::par::shared_pool_started(),
-                "a shared pool was started by a max_threads 1 or 0 call"
-            );
-            let warm = Limits {
-                max_alloc: 1 << 30,
-                max_threads: default_threads,
-                ..Limits::default()
-            };
-            for case in &cases {
-                let _ = (case.run)(&warm);
-            }
-        }
         for &max_alloc in &allocs {
             let limits = Limits {
                 max_alloc,
