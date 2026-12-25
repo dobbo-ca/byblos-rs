@@ -882,7 +882,12 @@ fn jpx_inks_and_opacity_are_told_apart() {
 
     // Multiplied by the opacity, a colour that is missing, a component named twice, and one that
     // is not there.
-    for (i, role) in [(3, [3, 2, 0]), (2, [2, 0, 4]), (3, [2, 1, 0]), (3, [4, 1, 0])] {
+    for (i, role) in [
+        (3, [3, 2, 0]),
+        (2, [2, 0, 4]),
+        (3, [2, 1, 0]),
+        (3, [4, 1, 0]),
+    ] {
         let mut roles = roles;
         roles[i] = role;
         let data = with_roles(JPX_CMYK, &roles);

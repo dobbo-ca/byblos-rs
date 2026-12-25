@@ -179,7 +179,9 @@ impl Raster<'_> {
         }
         drop(mask);
         let pixels = (w as i64).saturating_mul(h as i64);
-        let cap = pixels.saturating_mul(8).saturating_add(TRAILING_BYTES as i64);
+        let cap = pixels
+            .saturating_mul(8)
+            .saturating_add(TRAILING_BYTES as i64);
         let (data, _) = self.data(&mut sd, cap, "image-data")?;
         let Some(file) = Jpx::read(&data) else {
             return refuse("image-data");
