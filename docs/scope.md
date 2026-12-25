@@ -274,8 +274,8 @@ Go's `errors.Is` sentinels become `Error::is_*` methods (for example `is_limit()
 | **jpeg-rs** (`jpeg`) | `jpeg::decode` with `Format::{Rgba, Gray}` | `extract.go:759-769` decodes through jpeg-go (`jpegcopy.Decode`, libjpeg-turbo-exact). The `ErrUnsupported` fallback goes to pdf-rs `gojpeg`. Pin the rev pdf-rs pins so that one jpeg crate links. |
 | **deflate-rs** (`deflate`) | `zlib::decode*`, `decode*`, `Reader` | Every inflate that byblos does is decode-only and Go-exact: <ul><li>`embed.go:657` (zTXt/iTXt)</li><li>`pdfbuild.go:361,459`</li><li>`png.go:319` (IDAT)</li><li>`pdfdoc.go:917` (`flate.NewReader` + adler32)</li><li>the PNG reader</li></ul> Decode only, so it does not cover encode. |
 
-No other third-party crate. pdf-rs and jpeg-rs already bring `rayon` (`=1.12.0`); byblos-rs uses
-their pools through `max_threads` and adds no pool of its own (section 6).
+No third-party crate. pdf-rs has no thread pool and jpeg-rs is built without its `rayon` feature;
+byblos-rs adds no pool of its own (section 6).
 
 ### 4.2 The Go deflate encoder: reuse pdf-rs, extend it
 

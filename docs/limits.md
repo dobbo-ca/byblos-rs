@@ -132,12 +132,10 @@ is the trailer `/Size`; pass `objects()` where Go's `defaultConfig` runs without
    only; skipped elsewhere). The call may add at most `max_threads - 1` threads over the count
    just before it (the calling thread is in the baseline). For `max_threads` 1 and 0 the count
    may not exceed the count at the start of the test at all: no thread, no pool. Those runs go
-   first, so no lazy pool exists yet. byblos itself spawns none in phase 1 (docs/threading.md),
+   first. byblos itself spawns none in phase 1 (docs/threading.md),
    so today the assert catches a spawn by byblos; it also covers the threaded kernels when
-   they land. The lazy shared pools of pdf-rs and jpeg-rs (`available_parallelism` threads,
-   started together) are checked separately: after the 1 and 0 runs the test asserts that
-   neither `shared_pool_started()` is true, then runs every case once at the default so the
-   pools exist, and the later baselines include them.
+   they land. pdf-rs has no pool and jpeg-rs is built without its `rayon` feature, so no pool exists
+   at any `max_threads`.
 4. **Tight budget.** At `max_alloc = 64` bytes every case fails with `Error::Alloc`,
    `Error::OutOfMemory` or a limit error, and its heap peak stays within `max_alloc + 2 MiB`:
    the call is refused before it allocates. Cases whose input is a few hundred bytes (the
