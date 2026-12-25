@@ -80,7 +80,7 @@ dependencies = [
 [[package]]
 name = "jp2k"
 version = "0.1.0"
-source = "git+https://github.com/dobbo-ca/jp2k-rs?rev=d496925080fa6e6a869064baf4165db0caffb3c8#d496925080fa6e6a869064baf4165db0caffb3c8"
+source = "git+https://github.com/dobbo-ca/jp2k-rs?rev=68705b354925be2e6f69c376d003d1045d09dc12#68705b354925be2e6f69c376d003d1045d09dc12"
 
 [[package]]
 name = "jpeg"
