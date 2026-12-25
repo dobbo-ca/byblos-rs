@@ -48,6 +48,7 @@ fn ycbcr_rgba(y: u8, cb: u8, cr: u8) -> (u32, u32, u32, u32) {
 
 impl Color {
     /// `Color.RGBA()`: the alpha-premultiplied 16-bit channels `(r, g, b, a)`.
+    #[inline(always)]
     pub fn rgba(self) -> (u32, u32, u32, u32) {
         match self {
             Color::Gray(y) => {

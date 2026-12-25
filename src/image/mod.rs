@@ -223,6 +223,7 @@ impl YCbCr {
 
     /// `COffset`, or `None` outside `rect`. Go's integer division truncates toward zero, as
     /// Rust's does.
+    #[inline(always)]
     pub fn c_offset(&self, x: i64, y: i64) -> Option<usize> {
         if !self.rect.contains(x, y) {
             return None;
@@ -338,6 +339,7 @@ impl Image {
     /// `At`: the colour of pixel (x, y). Outside `rect` it is the zero colour of the type, as
     /// Go returns (a `Paletted` returns its first entry). A `Paletted` with an empty palette, or
     /// an index past the palette (Go returns nil or panics), reads as transparent black.
+    #[inline(always)]
     pub fn at(&self, x: i64, y: i64) -> Color {
         let zero = Color::Rgba {
             r: 0,
@@ -430,6 +432,7 @@ impl Image {
     }
 
     /// `img.At(x, y).RGBA()`.
+    #[inline(always)]
     pub fn rgba_at(&self, x: i64, y: i64) -> (u32, u32, u32, u32) {
         self.at(x, y).rgba()
     }
