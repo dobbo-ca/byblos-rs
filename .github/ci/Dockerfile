@@ -6,7 +6,9 @@
 # Every tool is installed in a stage before `COPY . .`, so a new commit does not install it again,
 # and the fetch runs from the manifests and lockfiles alone, so a commit that leaves them alone
 # does not fetch again.
-FROM rust:1.99.1-bookworm AS toolchain
+FROM rust:1.100.1-bookworm AS toolchain
+# Docker Hub has no rust:1.101 image yet, so rustup installs the compiler.
+RUN rustup toolchain install 1.101.0 --profile minimal -c rustfmt,clippy && rustup default 1.101.0
 RUN rustup component add rustfmt clippy && rustup target add aarch64-unknown-linux-gnu
 WORKDIR /src
 

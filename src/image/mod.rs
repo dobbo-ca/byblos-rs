@@ -135,31 +135,38 @@ macro_rules! pix_image {
 
 pix_image!(
     /// `image.Gray`.
-    Gray, 1
+    Gray,
+    1
 );
 pix_image!(
     /// `image.Gray16`: 16-bit big-endian samples.
-    Gray16, 2
+    Gray16,
+    2
 );
 pix_image!(
     /// `image.RGBA`: alpha-premultiplied, one byte per channel.
-    Rgba, 4
+    Rgba,
+    4
 );
 pix_image!(
     /// `image.RGBA64`: alpha-premultiplied, 16-bit big-endian channels.
-    Rgba64, 8
+    Rgba64,
+    8
 );
 pix_image!(
     /// `image.NRGBA`: non-premultiplied, one byte per channel.
-    Nrgba, 4
+    Nrgba,
+    4
 );
 pix_image!(
     /// `image.NRGBA64`: non-premultiplied, 16-bit big-endian channels.
-    Nrgba64, 8
+    Nrgba64,
+    8
 );
 pix_image!(
     /// `image.CMYK`: C, M, Y, K bytes.
-    Cmyk, 4
+    Cmyk,
+    4
 );
 
 /// `image.Paletted`: one palette index per pixel.
