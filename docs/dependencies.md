@@ -12,7 +12,7 @@ there is no crates.io crate in `Cargo.lock`.
 | `jpeg` | git, `dobbo-ca/jpeg-rs`, rev `2780b97` | the libjpeg-turbo-exact decode that `extract.go` runs through jpeg-go, with `Format::{Rgba, Gray}` |
 | `deflate` | git, `dobbo-ca/deflate-rs`, rev `211232f` | every inflate byblos does is decode-only and Go-exact: png-rs (the PNG decoder), PNG text chunks, `TranscodePNG`, the adler32 check of a Flate stream |
 | `png` | git, `dobbo-ca/png-rs`, rev `31aa8d9` | the PNG decoder (`Profile::Go`, `Format::Native`): Go `image/png`'s chunk walk, checksums, zlib stream, unfiltering and errors. `image/png_read.rs` turns its rows into Go's image types and maps its errors. It pins its own deflate-rs rev, bumped separately from byblos's |
-| `jp2k` | git, `dobbo-ca/jp2k-rs`, rev `d496925` | the JPEG 2000 decoder (Apache-2.0) behind the JPX images of `flatten_page` and `render_page`: `decode_components` on the codestream, with what is left of the ledger as its `max_alloc` and the cancel flag of the call. Go byblos decodes no JPX ([go-differences.md](go-differences.md)), and `extract_page_raster` still refuses it as Go does |
+| `jp2k` | git, `dobbo-ca/jp2k-rs`, rev `68705b3` | the JPEG 2000 decoder (Apache-2.0) behind the JPX images of `flatten_page` and `render_page`: `decode_components` on the codestream, with what is left of the ledger as its `max_alloc` and the cancel flag of the call. Go byblos decodes no JPX ([go-differences.md](go-differences.md)), and `extract_page_raster` still refuses it as Go does |
 
 **One copy of jpeg-rs and deflate-rs.** byblos-rs pins the same revs as pdf-rs `44c55af`
 (jpeg-rs `2780b97`, deflate-rs `211232f`), so each crate links once, and the types that cross
