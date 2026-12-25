@@ -189,3 +189,12 @@ COPY . .
 RUN --mount=type=cache,id=byblos-target,target=/src/target \
     pdftoppm -v && find src examples tests -name "*.rs" -exec touch {} + \
     && cargo run --locked --release --example fidelity -- /tmp/fidelity
+
+# Cache warm-up (ci.yml on a push to main): each stage builds what its checks build before they
+# run, and no check. `test` and `arm64` warm with `src`.
+FROM poppler AS warm-poppler
+COPY --from=deps /usr/local/cargo/registry /usr/local/cargo/registry
+COPY --from=deps /usr/local/cargo/git /usr/local/cargo/git
+
+FROM src AS warm-parity
+COPY --from=go-check /go-check-ok /go-check-ok

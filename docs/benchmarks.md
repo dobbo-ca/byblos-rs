@@ -11,7 +11,7 @@ same files, and `tests/parity/bench.sh` joins the two.
 
 ## Running
 
-`.github/workflows/bench.yml` (`workflow_dispatch` and push to `main`, not a required check) builds
+`.github/workflows/bench.yml` (`workflow_dispatch` only, not a required check) builds
 the `bench` stage of `.github/ci/Dockerfile` and runs `sh tests/parity/bench.sh` in it with
 `docker run`, so Go and Rust run on the same machine and a BuildKit cache hit cannot skip the
 timing. The tables go to the job summary. The `bench` stage holds the Go oracle
