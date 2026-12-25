@@ -41,7 +41,7 @@ fn take_box<'a>(data: &mut &'a [u8]) -> Option<(&'a [u8], &'a [u8])> {
 
 impl<'a> Jpx<'a> {
     /// `None` when `data` is damaged or something else. The codestream is looked at by
-    /// [`Jpx::components`] and the decoder.
+    /// [`Jpx::size`] and the decoder.
     fn read(mut data: &'a [u8]) -> Option<Jpx<'a>> {
         let mut file = Jpx {
             codestream: data,
@@ -282,20 +282,33 @@ impl Raster<'_> {
 }
 
 /// The JPX image `sd` of `w` by `h` pixels, with its masks, for
-/// [`render_page`](crate::render_page::render_page). `None` when it cannot be drawn.
+/// [`render_page`](crate::render_page::render_page). It comes out at the size of its mask where
+/// that is larger, so that none of the mask is lost. `None` when it cannot be drawn.
 pub(crate) fn jpx_image(
     d: &mut Doc,
     sd: StreamDict,
-    (w, h): (i64, i64),
+    (mut w, mut h): (i64, i64),
     cancel: &AtomicBool,
 ) -> Option<Rgba> {
     let lim = *d.limits();
     let mem = d.ctx.xref.mem().clone();
+    // Until the size is known.
+    let canvas = Canvas::new((0, 0, 0, 0), NOTHING, &lim, &mem).ok()?;
+    let mut r = Raster::new(d, lim, mem, canvas, cancel).ok()?;
+    // As in `draw_image`, a soft mask overrides the other.
+    let mut mask = r.entry(&sd.dict, b"SMask").ok()?;
+    if mask.is_none() {
+        mask = r.entry(&sd.dict, b"Mask").ok()?;
+    }
+    if let Some((Object::Stream(m), _)) = &mask {
+        w = w.max(r.d.strict_int(&m.dict, b"Width").ok()??);
+        h = h.max(r.d.strict_int(&m.dict, b"Height").ok()??);
+    }
+    drop(mask);
     check("image-pixels", w.saturating_mul(h), lim.image_pixels()).ok()?;
-    let canvas = Canvas::new((0, 0, w, h), NOTHING, &lim, &mem).ok()?;
+    r.canvas = Canvas::new((0, 0, w, h), NOTHING, &lim, &r.mem).ok()?;
     let ctm = Matrix([w as f64, 0.0, 0.0, -(h as f64), 0.0, h as f64]);
     let gs = State::initial(ctm, w, h);
-    let mut r = Raster::new(d, lim, mem, canvas, cancel).ok()?;
     r.draw_image(sd, &gs, false).ok()?;
     let mut image = r.canvas.image;
     // From colours over white paper to ones multiplied by their alpha.

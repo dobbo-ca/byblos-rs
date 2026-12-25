@@ -485,6 +485,54 @@ mod tests {
         assert_eq!(pixel("DeviceCMYK", 255), red);
     }
 
+    /// The foreground of a mixed raster scan: a mask of more samples than the image has gives it
+    /// its shape. The page is red, and has twice the pixels of the image each way.
+    #[test]
+    fn a_jpx_image_keeps_the_shape_of_a_larger_mask() {
+        let (lim, never) = (Limits::default(), AtomicBool::new(false));
+        let png = include_bytes!("../tests/data/img2pdf/dpi-300x150.png");
+        let picture = image::decode(png, &lim, &never).unwrap();
+        // One sample of three, in slanted lines, so that every pixel of the image has some.
+        let painted = |x: i64, y: i64| (x + y) % 3 == 0;
+        let dict = "/Type /XObject /Subtype /Image /Width";
+        let rgb = "/ColorSpace /DeviceRGB /Filter /JPXDecode";
+        // The second mask is wider than the image, but not as high.
+        for (key, rows) in [("Mask", 72), ("Mask", 18), ("SMask", 72), ("SMask", 18)] {
+            let samples = (0..rows).flat_map(|y| (0..96).map(move |x| painted(x, y)));
+            let mask = if key == "Mask" {
+                // A sample of 0 paints.
+                let samples: Vec<bool> = samples.collect();
+                let pack = |b: u8, &on: &bool| (b << 1) | u8::from(!on);
+                let data: Vec<u8> = samples.chunks(8).map(|s| s.iter().fold(0, pack)).collect();
+                let format = "/ImageMask true /BitsPerComponent 1";
+                stream(&format!("{dict} 96 /Height {rows} {format}"), &data)
+            } else {
+                let data: Vec<u8> = samples.map(|on| if on { 255 } else { 0 }).collect();
+                let format = "/ColorSpace /DeviceGray /BitsPerComponent 8";
+                stream(&format!("{dict} 96 /Height {rows} {format}"), &data)
+            };
+            let pdf = assemble(&[
+                b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 96 72] \
+                  /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>"
+                    .to_vec(),
+                stream("", b"1 0 0 rg 0 0 96 72 re f 96 0 0 72 0 0 cm /Im0 Do"),
+                stream(&format!("{dict} 48 /Height 36 {rgb} /{key} 6 0 R"), JPX),
+                mask,
+            ]);
+            let img = Image::Rgba(render_px(&pdf, 1, 96).unwrap());
+            for (x, y) in (0..72).flat_map(|y| (0..96).map(move |x| (x, y))) {
+                let want = if painted(x, y * rows / 72) {
+                    picture.rgba_at(x / 2, y / 2)
+                } else {
+                    (0xffff, 0, 0, 0xffff)
+                };
+                assert_eq!(img.rgba_at(x, y), want, "{key} of {rows} rows: {x},{y}");
+            }
+        }
+    }
+
     /// One line per standard-14 font, none embedded and none with `/Widths`.
     fn standard_14_pdf() -> Vec<u8> {
         const FONTS: [&str; 14] = [
