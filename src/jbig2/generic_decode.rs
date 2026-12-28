@@ -3,7 +3,7 @@
 //! (`internal/jbig2/generic_decode.go`).
 
 use super::bitmap::new_bitmap;
-use super::generic::{SLTP_CONTEXT_TEMPLATE0, context_template0};
+use super::generic::SLTP_CONTEXT_TEMPLATE0;
 use super::mq_decode::Decoder;
 use crate::bitmap::Bitmap;
 use crate::error::{Error, Result};
@@ -96,10 +96,23 @@ fn decode_rows(
         }
         *work += b.width as i64;
         let yi = y as i64;
+        // The three template runs of `context_template0`, seeded at x = 0 and advanced by one
+        // pixel per step, as `encode_generic_region` does.
+        let (mut run_above2, mut run_above1, mut run_left) = (0usize, 0usize, 0usize);
+        for dx in 0..=2 {
+            run_above2 = (run_above2 << 1) | usize::from(b.get(dx, yi - 2));
+        }
+        for dx in 0..=3 {
+            run_above1 = (run_above1 << 1) | usize::from(b.get(dx, yi - 1));
+        }
         for x in 0..b.width as i64 {
-            if d.decode(cx, context_template0(b, x, yi)) != 0 {
+            let pix = d.decode(cx, (run_above2 << 11) | (run_above1 << 4) | run_left);
+            if pix != 0 {
                 b.set(x, yi, 1);
             }
+            run_above2 = ((run_above2 << 1) | usize::from(b.get(x + 3, yi - 2))) & 0x1F;
+            run_above1 = ((run_above1 << 1) | usize::from(b.get(x + 4, yi - 1))) & 0x7F;
+            run_left = ((run_left << 1) | usize::from(pix != 0)) & 0x0F;
         }
     }
     Ok(())
