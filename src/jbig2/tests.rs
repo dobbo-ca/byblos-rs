@@ -2976,7 +2976,7 @@ fn composite_full_width_matches_the_pixel_rule() {
                 b.set(
                     x as i64,
                     y as i64,
-                    u8::from((x * 7 + y * 5 + seed) % 3 == 0),
+                    u8::from((x * 7 + y * 5 + seed).is_multiple_of(3)),
                 );
             }
         }
@@ -2984,8 +2984,13 @@ fn composite_full_width_matches_the_pixel_rule() {
     };
     for w in [1, 8, 9, 23] {
         for y0 in [-2i64, 0, 3] {
-            for op in 0..5 {
-                let (page, region) = (fill(w, 6, 0), fill(w, 4, 1));
+            for (op, cut_page, cut_region) in
+                (0..5).flat_map(|op| [(op, 0, 0), (op, 1, 0), (op, 0, 1)])
+            {
+                let (mut page, mut region) = (fill(w, 6, 0), fill(w, 4, 1));
+                // A `pix` one byte short: the last row is partial (or missing).
+                page.pix.truncate(page.pix.len() - cut_page);
+                region.pix.truncate(region.pix.len() - cut_region);
                 let mut want = page.clone();
                 for y in 0..4 {
                     for x in 0..w as i64 {
@@ -2996,7 +3001,10 @@ fn composite_full_width_matches_the_pixel_rule() {
                 }
                 let mut got = page.clone();
                 super::segment_decode::composite(&mut got, &region, 0, y0, op);
-                assert_eq!(got, want, "w {w} y0 {y0} op {op}");
+                assert_eq!(
+                    got, want,
+                    "w {w} y0 {y0} op {op} cut {cut_page} {cut_region}"
+                );
             }
         }
     }

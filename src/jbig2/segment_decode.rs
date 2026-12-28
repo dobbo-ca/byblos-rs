@@ -425,12 +425,16 @@ pub fn decode_generic_region_segment(
 /// as 0-4 by [`parse_region_info`].
 pub fn composite(page: &mut Bitmap, region: &Bitmap, x0: i64, y0: i64, op: u8) {
     // A region as wide as the page at x = 0, the usual page-sized generic region, combines whole
-    // bytes. The page's bits past `width` are kept, as the per-pixel loop keeps them.
+    // bytes. The page's bits past `width` are kept, as the per-pixel loop keeps them. A `pix`
+    // shorter than stride x height (the fields are public) takes the per-pixel loop, which reads
+    // the missing bits as 0.
     let stride = page.width.div_ceil(8);
     if x0 == 0
         && stride > 0
         && region.width == page.width
         && (page.stride, region.stride) == (stride, stride)
+        && page.pix.len() / stride >= page.height
+        && region.pix.len() / stride >= region.height
     {
         let tail = 0xFFu8 << ((8 - page.width % 8) % 8);
         for (y, src) in region
