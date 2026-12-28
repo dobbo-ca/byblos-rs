@@ -120,13 +120,18 @@ fn huffman_lut(s: &HuffSpec) -> Vec<u32> {
     lut
 }
 
-/// `div`: a / b rounded to the nearest integer, instead of toward zero.
-fn div(a: i32, b: i32) -> i32 {
-    if a >= 0 {
-        (a + (b >> 1)) / b
-    } else {
-        -((-a + (b >> 1)) / b)
-    }
+/// 2^32 / (8q), rounded up: what [`div`] multiplies by.
+fn reciprocal(q: u8) -> u32 {
+    (1u64 << 32).div_ceil(8 * u64::from(q.max(1))) as u32
+}
+
+/// `div`: a / b rounded to the nearest integer, instead of toward zero, for b = 8q and `m` the
+/// [`reciprocal`] of `q`. A multiplication in place of the division: it is exact while
+/// |a| + b / 2 is under 2^21, and the DCT's outputs are under 2^16.
+fn div(a: i32, q: u8, m: u32) -> i32 {
+    let n = a.unsigned_abs() + 4 * u32::from(q);
+    let v = ((u64::from(n) * u64::from(m)) >> 32) as i32;
+    if a < 0 { -v } else { v }
 }
 
 /// The number of bits needed to hold `a` (Go's `bitCount` table).
@@ -272,8 +277,25 @@ fn short_pixels() -> Error {
     Error::Malformed("jpeg: pixel buffer is shorter than the image bounds".to_string())
 }
 
+/// The offset of pixel (px, py) when all of its 8x8 block is inside the image whose
+/// `pix_offset` is `at`.
+fn block_at(px: i64, py: i64, at: impl Fn(i64, i64) -> Option<usize>) -> Option<usize> {
+    at(px.checked_add(7)?, py.checked_add(7)?)?;
+    at(px, py)
+}
+
 /// `grayToY`: the 8x8 region of `m` whose top-left corner is (px, py), edge pixels repeated.
 fn gray_to_y(m: &Gray, px: i64, py: i64, y_block: &mut Block) -> Result<()> {
+    // A block inside the image is read row by row.
+    if let Some(at) = block_at(px, py, |x, y| m.pix_offset(x, y)) {
+        for (j, out) in y_block.chunks_exact_mut(8).enumerate() {
+            let row = m.pix.get(at + j * m.stride..).and_then(|r| r.get(..8));
+            for (out, &v) in out.iter_mut().zip(row.ok_or_else(short_pixels)?) {
+                *out = i32::from(v);
+            }
+        }
+        return Ok(());
+    }
     let xmax = m.rect.x1.saturating_sub(1);
     let ymax = m.rect.y1.saturating_sub(1);
     for j in 0..8 {
@@ -317,6 +339,22 @@ fn to_ycbcr(
     cb_block: &mut Block,
     cr_block: &mut Block,
 ) -> Result<()> {
+    // As in [`gray_to_y`].
+    if let Image::Rgba(m) = img
+        && let Some(at) = block_at(px, py, |x, y| m.pix_offset(x, y))
+    {
+        for j in 0..8 {
+            let row = m.pix.get(at + j * m.stride..).and_then(|r| r.get(..32));
+            let row = row.ok_or_else(short_pixels)?;
+            for (i, p) in row.chunks_exact(4).enumerate() {
+                let (yy, cb, cr) = rgb_to_ycbcr(p[0], p[1], p[2]);
+                y_block[8 * j + i] = i32::from(yy);
+                cb_block[8 * j + i] = i32::from(cb);
+                cr_block[8 * j + i] = i32::from(cr);
+            }
+        }
+        return Ok(());
+    }
     let b = img.bounds();
     let xmax = b.x1.saturating_sub(1);
     let ymax = b.y1.saturating_sub(1);
@@ -359,6 +397,8 @@ struct Encoder {
     n_bits: u32,
     /// The scaled quantisation tables, in zig-zag order.
     quant: [[u8; 64]; 2],
+    /// The [`reciprocal`] of each entry of `quant`.
+    recip: [[u32; 64]; 2],
     lut: [Vec<u32>; 4],
 }
 
@@ -510,13 +550,13 @@ impl Encoder {
     fn write_block(&mut self, b: &mut Block, q: usize, prev_dc: i32) -> i32 {
         fdct(b);
         // Emit the DC delta.
-        let dc = div(b[0], 8 * i32::from(self.quant[q][0]));
+        let dc = div(b[0], self.quant[q][0], self.recip[q][0]);
         self.emit_huff_rle(2 * q, 0, dc - prev_dc);
         // Emit the AC components.
         let h = 2 * q + 1;
         let mut run_length = 0i32;
         for zig in 1..64 {
-            let ac = div(b[UNZIG[zig]], 8 * i32::from(self.quant[q][zig]));
+            let ac = div(b[UNZIG[zig]], self.quant[q][zig], self.recip[q][zig]);
             if ac == 0 {
                 run_length += 1;
             } else {
@@ -624,6 +664,7 @@ pub fn encode(img: &Image, quality: i32, mem: &pdf::Mem, cancel: &AtomicBool) ->
         bits: 0,
         n_bits: 0,
         quant,
+        recip: quant.map(|t| t.map(reciprocal)),
         lut: std::array::from_fn(|i| huffman_lut(&HUFFMAN_SPEC[i])),
     };
     let n_component = if matches!(img, Image::Gray(_)) { 1 } else { 3 };
@@ -669,6 +710,18 @@ mod tests {
 
     fn limits() -> Limits {
         Limits::default()
+    }
+
+    /// [`div`] against the division of writer.go, for every table entry.
+    #[test]
+    fn div_is_the_rounded_division() {
+        for q in 1..=u8::MAX {
+            let (m, b) = (reciprocal(q), 8 * i32::from(q));
+            for a in -(1 << 16)..1i32 << 16 {
+                let want = a.signum() * ((a.abs() + b / 2) / b);
+                assert_eq!(div(a, q, m), want, "{a} / {b}");
+            }
+        }
     }
 
     /// `jpeg.Decode`, through pdf-rs's port of Go's decoder.
