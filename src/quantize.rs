@@ -30,6 +30,7 @@ use crate::image::png_write::encode_paletted;
 use crate::image::{Color, Image, Paletted, Rect};
 use crate::limits::{Limits, check_cancel};
 use std::collections::HashMap;
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::atomic::AtomicBool;
 
 #[cfg(test)]
@@ -58,6 +59,43 @@ struct HistBucket {
 /// member index array and the memo map. The number of distinct colours is at most
 /// `min(pixels, 2^24)`.
 const BYTES_PER_COLOUR: u64 = 96;
+
+/// The hash of the two maps keyed by a packed colour, which are read once or twice per pixel:
+/// one folded 64-bit multiply, where the default SipHash was over a quarter of the run. It is
+/// seeded per call, so an image cannot be crafted to collide.
+#[derive(Clone, Copy)]
+struct ColourHash(u64);
+
+impl ColourHash {
+    fn new() -> ColourHash {
+        ColourHash(RandomState::new().hash_one(0u8))
+    }
+}
+
+impl BuildHasher for ColourHash {
+    type Hasher = ColourHash;
+
+    fn build_hasher(&self) -> ColourHash {
+        *self
+    }
+}
+
+impl Hasher for ColourHash {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u32(u32::from(b));
+        }
+    }
+
+    fn write_u32(&mut self, v: u32) {
+        let m = u128::from(self.0 ^ u64::from(v)) * u128::from(0x9E37_79B9_7F4A_7C15_u64);
+        self.0 = (m as u64) ^ ((m >> 64) as u64);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
 
 /// `QuantizePNG`: reduces `img` to at most `colors` distinct colours and returns a complete,
 /// palette-indexed PNG file.
@@ -180,7 +218,8 @@ pub fn quantize_core(
     let mut covered = 0u64;
 
     // Histogram at full 24-bit precision: packed 0xRRGGBB -> pixel count.
-    let mut hist: HashMap<u32, usize> = HashMap::new();
+    let hasher = ColourHash::new();
+    let mut hist: HashMap<u32, usize, ColourHash> = HashMap::with_hasher(hasher);
     for y in b.y0..b.y1 {
         check_cancel(cancel)?;
         for x in b.x0..b.x1 {
@@ -270,7 +309,7 @@ pub fn quantize_core(
         .collect();
     let mut out = Paletted::new(Rect::new(0, 0, b.dx(), b.dy()), pal, limits)?;
 
-    let mut nearest: HashMap<u32, u8> = HashMap::new();
+    let mut nearest: HashMap<u32, u8, ColourHash> = HashMap::with_hasher(hasher);
     for (yy, y) in (b.y0..b.y1).enumerate() {
         check_cancel(cancel)?;
         for (xx, x) in (b.x0..b.x1).enumerate() {
