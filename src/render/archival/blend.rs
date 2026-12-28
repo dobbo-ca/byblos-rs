@@ -254,6 +254,19 @@ mod tests {
         }
     }
 
+    /// What `Row::put` writes for an opaque paint without its sums.
+    #[test]
+    fn an_opaque_paint_replaces_what_was_there() {
+        for d in 0..=255 {
+            assert_eq!(both(d, u8::MAX), u8::MAX);
+            for s in 0..=255 {
+                let mut p = [d; 3];
+                mix(&mut p, [s; 3], u8::MAX);
+                assert_eq!(p, [s; 3]);
+            }
+        }
+    }
+
     #[test]
     fn alphas_and_what_was_mixed() {
         assert_eq!((times(255, 77), times(128, 128), times(0, 9)), (77, 64, 0));

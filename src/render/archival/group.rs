@@ -110,6 +110,14 @@ impl Row<'_> {
 
     /// Paints `color` on pixel `i` at `alpha` and the soft mask (ISO 32000-1 11.3.6).
     pub(super) fn put(&mut self, i: usize, color: [u8; 3], alpha: u8, blend: Blend) {
+        // An opaque paint hides what was there.
+        if self.mask.is_none() && alpha == u8::MAX && blend == Blend::Normal {
+            if let Some(p) = self.pixels.get_mut(i) {
+                let [r, g, b] = color;
+                *p = [r, g, b, u8::MAX];
+            }
+            return;
+        }
         let alpha = match self.mask {
             None => alpha,
             Some(mask) => times(alpha, mask.get(i).copied().unwrap_or(0)),
