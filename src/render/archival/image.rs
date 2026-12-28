@@ -244,6 +244,31 @@ fn reach(from_page: &Matrix) -> (f64, f64) {
 }
 
 impl Grid {
+    /// The columns and the rows of samples on the pixel of an upright image, if it is on one.
+    fn upright(&self, (x, y): (i64, i64)) -> Option<(Span, Span)> {
+        let Grid::Upright {
+            origin,
+            columns,
+            rows,
+            on_side,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let at = |spans: &[Span], i: i64| {
+            let i = usize::try_from(i).ok()?;
+            spans.get(i).copied()
+        };
+        let across = at(columns, x - origin.0)?;
+        let down = at(rows, y - origin.1)?;
+        Some(if *on_side {
+            (down, across)
+        } else {
+            (across, down)
+        })
+    }
+
     /// Whether the image covers all of the pixel.
     fn covers(&self, (x, y): (i64, i64)) -> bool {
         match self {
@@ -273,25 +298,9 @@ impl Grid {
         mut f: impl FnMut(&mut Meter<'_>, usize, usize, f64) -> Flow<()>,
     ) -> Flow<()> {
         match self {
-            Grid::Upright {
-                origin,
-                columns,
-                rows,
-                on_side,
-                ..
-            } => {
-                let at = |spans: &[Span], i: i64| {
-                    let i = usize::try_from(i).ok()?;
-                    spans.get(i).copied()
-                };
-                let found = (at(columns, x - origin.0), at(rows, y - origin.1));
-                let (Some(across), Some(down)) = found else {
+            Grid::Upright { .. } => {
+                let Some((across, down)) = self.upright((x, y)) else {
                     return Ok(());
-                };
-                let (across, down) = if *on_side {
-                    (down, across)
-                } else {
-                    (across, down)
                 };
                 for r in down.first..=down.last {
                     meter.charge((across.last - across.first) as i64 + 1)?;
@@ -384,8 +393,57 @@ impl Layer {
         })
     }
 
+    /// [`Layer::pixel`] for an upright image of 8 bits with the table `t` and no colour key, as
+    /// most scans are: the same charges and the same sums in the same order, without the choices
+    /// made for each sample.
+    fn table_pixel(
+        &self,
+        t: &[[u8; 3]],
+        at: (i64, i64),
+        meter: &mut Meter<'_>,
+    ) -> Flow<Option<[u8; 3]>> {
+        let Some((across, down)) = self.grid.upright(at) else {
+            return Ok(None);
+        };
+        let Samples {
+            step, stride, data, ..
+        } = &self.samples;
+        let (step, data): (usize, &[u8]) = (*step, data);
+        let color = |i: usize| {
+            let v = data.get(i).copied().unwrap_or(0);
+            t.get(usize::from(v)).copied().unwrap_or_default()
+        };
+        // The colour of one sample is its own average.
+        if across.first == across.last && down.first == down.last {
+            meter.charge(1)?;
+            return Ok(Some(color(down.first * stride + across.first * step)));
+        }
+        let (mut sum, mut total) = ([0.0; 3], 0.0);
+        for r in down.first..=down.last {
+            meter.charge((across.last - across.first) as i64 + 1)?;
+            let weight = down.weight(r);
+            for c in across.first..=across.last {
+                let weight = weight * across.weight(c);
+                for (sum, v) in sum.iter_mut().zip(color(r * stride + c * step)) {
+                    *sum += weight * f64::from(v);
+                }
+                total += weight;
+            }
+        }
+        Ok((total != 0.0).then(|| sum.map(|v| (v / total).round() as u8)))
+    }
+
     /// The colour of a pixel; `None` where the colour key leaves nothing of it.
     fn pixel(&self, at: (i64, i64), meter: &mut Meter<'_>) -> Flow<Option<[u8; 3]>> {
+        if let Colors::Table(t) = &self.colors
+            && let Grid::Upright { .. } = self.grid
+            && self.samples.bits == 8
+            && !self.samples.inverted
+            && self.key.is_none()
+            && !self.ink
+        {
+            return self.table_pixel(t, at, meter);
+        }
         let mut black = false;
         let (mut sum, mut total) = ([0.0; 3], 0.0);
         self.grid.each(at, meter, |meter, x, y, weight| {
@@ -1169,5 +1227,67 @@ fn inline_filter(name: &[u8]) -> &[u8] {
         b"CCF" => CCITT_FAX,
         b"DCT" => DCT,
         _ => name,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [`Layer::table_pixel`] gives what the general path does, for the same work. A colour key
+    /// of an empty range leaves nothing out and takes the general path.
+    #[test]
+    fn table_pixel_matches_the_general_path() {
+        let cancel = AtomicBool::new(false);
+        let mem = Limits::default().mem();
+        let meter = || Meter {
+            used: 0,
+            max: i64::MAX,
+            cancel: &cancel,
+        };
+        let table: Vec<[u8; 3]> = (0..=255).map(|v| [v, 255 - v, v / 3]).collect();
+        let data: Vec<u8> = (0..64 * 64 * 4).map(|i| (i * 37 % 251) as u8).collect();
+        let shown = (0, 17);
+        // Fewer, as many, and more samples than pixels, from either end, upright and on a side.
+        for n in [5, 17, 23, 34, 64] {
+            for (from, to) in [(0.0, 17.0), (17.0, 0.0), (0.3, 16.6)] {
+                for on_side in [false, true] {
+                    let axis = Axis::new(from, to, 17);
+                    let spans = || axis.spans(n, shown, false).ok().unwrap_or_default();
+                    let mut layer = Layer {
+                        samples: Samples {
+                            bits: 8,
+                            step: 4,
+                            stride: 256,
+                            inverted: false,
+                            data: Bytes::new(data.clone(), 0, None),
+                        },
+                        colors: Colors::Table(table.clone()),
+                        ink: false,
+                        spot: false,
+                        key: None,
+                        grid: Grid::Upright {
+                            origin: (0, 0),
+                            columns: spans(),
+                            rows: spans(),
+                            on_side,
+                            whole: [axis.whole; 2],
+                            _held: mem.hold(),
+                        },
+                    };
+                    let all = |layer: &Layer| {
+                        let mut meter = meter();
+                        let pixels: Vec<_> = (0..18)
+                            .flat_map(|y| (0..18).map(move |x| (x, y)))
+                            .map(|at| layer.pixel(at, &mut meter).ok())
+                            .collect();
+                        (pixels, meter.used)
+                    };
+                    let fast = all(&layer);
+                    layer.key = Some(vec![(1, 0)]);
+                    assert_eq!(fast, all(&layer), "{n} {from} {to} {on_side}");
+                }
+            }
+        }
     }
 }
